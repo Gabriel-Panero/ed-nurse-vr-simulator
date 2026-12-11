@@ -1,0 +1,9 @@
+# Static site: nothing to build. Netlify serves this folder as it is.
+[build]
+  publish = "."
+  command = "echo 'Static site - no build step'"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Permissions-Policy = "xr-spatial-tracking=(self)"

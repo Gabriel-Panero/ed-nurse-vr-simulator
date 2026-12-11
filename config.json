@@ -1,0 +1,12 @@
+{
+  "institution": "",
+  "cohort": "",
+  "resultsEndpoint": "",
+  "resultsKey": "",
+  "defaultLang": "",
+  "requireLearnerId": false,
+  "coach": true,
+  "speed": 1,
+  "voice": true,
+  "scenarios": {}
+}

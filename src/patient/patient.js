@@ -1,0 +1,764 @@
+// The virtual patient: a Microsoft Rocketbox avatar (MIT) with a full facial
+// blendshape set, posed procedurally to sit on the ED trolley and driven by
+// the physiology engine. It has breathing at the live respiratory rate,
+// accessory-muscle use, a gaze that follows the nurse, blinks, facial
+// expressions (pain, distress, anxiety, drowsiness), viseme lip-sync, cough,
+// rigors, skin signs and the clinical devices the nurse attaches.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createSkinUniforms, makeSkinMaterial } from './skin.js';
+import { materials } from '../world/materials.js';
+import { TROLLEY } from '../world/environment.js';
+import { Cable } from './cable.js';
+
+export const AVATARS = {
+  Female_Adult_02: { prefix: 'f002' },
+  Female_Adult_17: { prefix: 'f006' },
+  Male_Adult_03: { prefix: 'm004' },
+  Male_Adult_13: { prefix: 'm010', noOpacity: true },
+  Female_Adult_05: { prefix: 'f005' },
+  Female_Adult_13: { prefix: 'f019' },
+  Male_Adult_12: { prefix: 'm007', noOpacity: true },
+  Male_Adult_14: { prefix: 'm012', noOpacity: true },
+};
+
+const D2R = Math.PI / 180;
+const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3();
+const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _q4 = new THREE.Quaternion();
+const IDQ = new THREE.Quaternion();
+const smooth = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
+const ease = (x) => x * x * (3 - 2 * x);
+
+// Grapheme -> Oculus viseme blendshape
+const VIS = { a: 'AA_VI_10_aa', e: 'AA_VI_11_E', i: 'AA_VI_12_I', y: 'AA_VI_12_I', o: 'AA_VI_13_O', u: 'AA_VI_14_U', w: 'AA_VI_14_U',
+  p: 'AA_VI_01_PP', b: 'AA_VI_01_PP', m: 'AA_VI_01_PP', f: 'AA_VI_02_FF', v: 'AA_VI_02_FF', t: 'AA_VI_04_DD', d: 'AA_VI_04_DD',
+  k: 'AA_VI_05_KK', g: 'AA_VI_05_KK', c: 'AA_VI_05_KK', q: 'AA_VI_05_KK', j: 'AA_VI_06_CH', s: 'AA_VI_07_SS', z: 'AA_VI_07_SS',
+  x: 'AA_VI_07_SS', n: 'AA_VI_08_nn', l: 'AA_VI_08_nn', r: 'AA_VI_09_RR', h: 'AA_VI_10_aa' };
+const VISEMES = [...new Set(Object.values(VIS)), 'AA_VI_00_Sil', 'AA_VI_03_TH'];
+
+export const POSTURES = {
+  // recline: torso angle back from vertical (deg). Hands: lap | knee | chest | neck | thigh
+  upright:  { recline: 24, slump: 0, shoulderUp: 0, handL: 'lap', handR: 'lap' },
+  tripod:   { recline: -8, slump: 6, shoulderUp: 0.8, handL: 'knee', handR: 'knee' },
+  chest:    { recline: 20, slump: 4, shoulderUp: 0.1, handL: 'lap', handR: 'chest' },
+  slumped:  { recline: 30, slump: 10, shoulderUp: 0, handL: 'lap', handR: 'thigh' },
+  anxious:  { recline: 10, slump: 0, shoulderUp: 0.4, handL: 'lap', handR: 'neck' },
+};
+
+export class Patient {
+  constructor(scene, opts = {}) {
+    this.scene = scene; this.low = !!opts.low;
+    this.frame = new THREE.Group(); this.frame.name = 'patientFrame';
+    scene.add(this.frame);
+    this.skinU = createSkinUniforms();
+    this.loader = new GLTFLoader();
+    this.texLoader = new THREE.TextureLoader();
+    this.palmSign = 1;
+    this.cables = [];
+    this.devices = { monitor: false, o2: null, iv: false, fluids: false };
+    this.reset();
+  }
+
+  reset() {
+    this.t = 0; this.breathPhase = 0; this.blinkTimer = 1.5; this.blinkT = -1;
+    this.lookDir = new THREE.Vector3(0, 0, 1); this.lookTarget = new THREE.Vector3();
+    this.saccade = new THREE.Vector3(); this.saccadeTimer = 0; this.glanceAway = 0;
+    this.speech = null; this.cough = 0; this.coughQueue = 0;
+    this.morph = {}; this.vis = {};
+    this.signs = { rr: 16, hr: 80, distress: 0, pain: 0, anxiety: 0.2, drowsy: 0, cyanosis: 0, pallor: 0, flush: 0, hives: 0, sweat: 0, mottle: 0, rigor: 0, obstructive: 0, posture: 'upright' };
+    this.pose = { ...POSTURES.upright };
+    this.handTargets = { L: null, R: null };
+    // reactions, idle behaviour and tools in use
+    this.over = { hand: { L: null, R: null }, expr: [], tools: {}, look: null, deep: 0, nod: 0 };
+    this.idle = { shiftT: 4, lean: 0, leanT: 0, roll: 0, rollT: 0 };
+    this.audioLevel = 0; this.analyser = null;
+  }
+
+  // ------------------------------------------------------------------ loading
+  async load(id, base = 'assets/patients/') {
+    this.unload();
+    const cfg = AVATARS[id];
+    const url = (n) => `${base}${id}/${cfg.prefix}_${n}.jpg`;
+    const tex = async (n, srgb = true) => {
+      const t = await this.texLoader.loadAsync(url(n));
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 8;
+      return t;
+    };
+    const [gltf, bodyC, bodyN, bodyR, headC, headN, headR, opC, opA] = await Promise.all([
+      this.loader.loadAsync(`${base}${id}/${id}.glb`),
+      tex('body_color'), tex('body_normal', false), tex('body_rough', false),
+      tex('head_color'), tex('head_normal', false), tex('head_rough', false),
+      cfg.noOpacity ? null : tex('opacity_color'), cfg.noOpacity ? null : tex('opacity_alpha', false),
+    ]);
+    const avatar = gltf.scene; avatar.name = 'avatar';
+    avatar.scale.setScalar(0.01);
+    this.avatar = avatar;
+    this.meshes = [];
+    avatar.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+      const n = o.material.name || o.name;
+      o.userData.role = /_head$/.test(n) ? 'head' : /_body$/.test(n) ? 'body' : 'opacity';
+      if (/_head$/.test(n)) o.material = makeSkinMaterial({ map: headC, normalMap: headN, roughnessMap: headR, physical: true, uniforms: this.skinU });
+      else if (/_body$/.test(n)) o.material = makeSkinMaterial({ map: bodyC, normalMap: bodyN, roughnessMap: bodyR, physical: false, uniforms: this.skinU });
+      else if (/_opacity$/.test(n)) {
+        o.material = new THREE.MeshStandardMaterial({ map: opC, alphaMap: opA, alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.55 });
+        o.castShadow = false;
+      }
+      this.meshes.push(o);
+    });
+    this.frame.add(avatar);
+    avatar.updateMatrixWorld(true);
+
+    // bones and rest pose
+    this.b = {};
+    avatar.traverse((o) => { if (o.isBone) this.b[o.name.replace(/^Bip01_?/, '') || 'Root'] = o; });
+    this.rest = new Map();
+    for (const bone of Object.values(this.b)) this.rest.set(bone, bone.quaternion.clone());
+
+    // bind-pose basis vectors (avatar faces +Z, up +Y) expressed in each bone's local space
+    this.fwdLocal = {}; this.upLocal = {};
+    for (const [k, bone] of Object.entries(this.b)) {
+      const inv = bone.getWorldQuaternion(new THREE.Quaternion()).invert();
+      this.fwdLocal[k] = Z.clone().applyQuaternion(inv);
+      this.upLocal[k] = Y.clone().applyQuaternion(inv);
+    }
+    this._findLandmarks();
+    this.headLocal = { mouth: this.b.Head.worldToLocal(this.lm.mouth.clone()), nose: this.b.Head.worldToLocal(this.lm.nose.clone()), ear: this.b.Head.worldToLocal(this.lm.headCentre.clone().add(new THREE.Vector3(-0.08, -0.02, 0.0))) };
+    this._buildDevices();
+
+    // seat the pelvis on the trolley, back against the raised backrest
+    const pelvisBind = this.b.Pelvis.getWorldPosition(new THREE.Vector3());
+    this.seat = new THREE.Vector3(0, TROLLEY.seatTop + 0.085, TROLLEY.hingeZ + 0.115);
+    avatar.position.copy(this.seat).sub(pelvisBind);
+    avatar.updateMatrixWorld(true);
+
+    // morph dictionaries
+    this.morphMeshes = this.meshes.filter((m) => m.morphTargetDictionary && m.morphTargetInfluences && m.morphTargetInfluences.length);
+    this.loaded = true;
+    this.update(0.016, null);
+    return this;
+  }
+
+  unload() {
+    if (!this.avatar) return;
+    this.frame.remove(this.avatar);
+    this.avatar.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); } });
+    this.cables.forEach((c) => c.dispose()); this.cables = [];
+    if (this.mist) { this.scene.remove(this.mist.points); this.mist = null; }
+    if (this.tools) { for (const m of Object.values(this.tools)) this.scene.remove(m); this.scene.remove(this.stethTube); this.tools = null; }
+    this.avatar = null; this.loaded = false;
+    this.reset();
+  }
+
+  _findLandmarks() {
+    const head = this.meshes.find((m) => m.userData.role === 'head');
+    const body = this.meshes.find((m) => m.userData.role === 'body');
+    const eye = this.b.LEye.getWorldPosition(new THREE.Vector3());
+    const pos = head.geometry.attributes.position, v = new THREE.Vector3();
+    let nose = null, mouth = null, chin = null;
+    for (let i = 0; i < pos.count; i++) {
+      head.getVertexPosition(i, v).applyMatrix4(head.matrixWorld);
+      if (Math.abs(v.x) > 0.02) continue;
+      if (v.y < eye.y - 0.01 && v.y > eye.y - 0.07 && (!nose || v.z > nose.z)) nose = v.clone();
+    }
+    for (let i = 0; i < pos.count; i++) {
+      head.getVertexPosition(i, v).applyMatrix4(head.matrixWorld);
+      if (Math.abs(v.x) > 0.015) continue;
+      if (v.y < nose.y - 0.02 && v.y > nose.y - 0.06 && (!mouth || v.z > mouth.z)) mouth = v.clone();
+      if (v.y < nose.y - 0.06 && v.y > nose.y - 0.12 && (!chin || v.z > chin.z)) chin = v.clone();
+    }
+    // shirt neckline: frontmost body vertex a few cm below the neck bone
+    const neck = this.b.Neck.getWorldPosition(new THREE.Vector3());
+    const bp = body.geometry.attributes.position; let collar = null;
+    for (let i = 0; i < bp.count; i++) {
+      body.getVertexPosition(i, v).applyMatrix4(body.matrixWorld);
+      if (Math.abs(v.x) < 0.05 && Math.abs(v.y - (neck.y - 0.09)) < 0.02 && (!collar || v.z > collar.z)) collar = v.clone();
+    }
+    const headCentre = new THREE.Vector3(0, eye.y + 0.01, eye.z - 0.085);
+    // per-vertex skin region (face, front of neck, ears) so hair and scalp never take on skin signs
+    const ss = THREE.MathUtils.smoothstep;
+    const ch = chin || nose.clone().add(new THREE.Vector3(0, -0.09, -0.02));
+    const reg = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      head.getVertexPosition(i, v).applyMatrix4(head.matrixWorld);
+      const face = ss(v.z, headCentre.z - 0.005, headCentre.z + 0.03) * (1 - ss(v.y, eye.y + 0.032, eye.y + 0.058));
+      const neckR = (1 - ss(v.y, ch.y - 0.012, ch.y + 0.01)) * ss(v.z, headCentre.z - 0.07, headCentre.z - 0.02);
+      const ear = ss(Math.abs(v.x), 0.058, 0.066) * (1 - ss(Math.abs(v.y - (eye.y - 0.02)), 0.025, 0.035)) * ss(v.z, headCentre.z - 0.04, headCentre.z - 0.02);
+      reg[i] = Math.min(1, Math.max(face, neckR, ear));
+    }
+    head.geometry.setAttribute('skinRegion', new THREE.BufferAttribute(reg, 1));
+    for (const m of this.meshes) if (m !== head) m.geometry.setAttribute('skinRegion', new THREE.BufferAttribute(new Float32Array(m.geometry.attributes.position.count).fill(m.userData.role === 'body' ? 1 : 0), 1));
+    this.lm = { nose, mouth: mouth || nose.clone().add(new THREE.Vector3(0, -0.035, -0.005)), chin: chin || nose.clone().add(new THREE.Vector3(0, -0.09, -0.02)), collar: collar || neck.clone().add(new THREE.Vector3(0, -0.09, 0.12)), headCentre, eye };
+  }
+
+  // Build every device at bind pose in world space, then parent to the bone it rides on.
+  _buildDevices() {
+    const M = materials();
+    const dev = this.dev = {};
+    const { nose, mouth, chin, collar, headCentre } = this.lm;
+    const headBone = this.b.Head;
+    const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = false; m.receiveShadow = true; return m; };
+
+    // --- oxygen mask (non-rebreather) / nebuliser mask shell
+    const shell = (scaleY = 1.2) => {
+      const g = new THREE.Group();
+      const s = mk(new THREE.SphereGeometry(0.06, 28, 18, Math.PI / 2 - 1.35, 2.7, 0.35, Math.PI - 0.62), M.maskClear);
+      s.scale.set(0.95, scaleY, 0.78); g.add(s);
+      const rim = mk(new THREE.TorusGeometry(0.056, 0.003, 6, 40), new THREE.MeshStandardMaterial({ color: '#cfe8dc', transparent: true, opacity: 0.6, roughness: 0.3 }));
+      rim.scale.set(0.95, scaleY * 1.02, 1); rim.position.z = -0.004; g.add(rim);
+      const strap = mk(new THREE.TorusGeometry(0.098, 0.0025, 6, 48, Math.PI * 1.25), new THREE.MeshStandardMaterial({ color: '#2d9a52', roughness: 0.6 }));
+      strap.rotation.set(Math.PI / 2, 0, Math.PI * 0.875); strap.position.set(0, 0.03, -(nose.z - headCentre.z) + 0.03); g.add(strap);
+      return g;
+    };
+    const centre = new THREE.Vector3(0, (nose.y + chin.y) / 2 + 0.014, (nose.z + mouth.z) / 2 - 0.03);
+    const nrb = shell(1.25); nrb.position.copy(centre);
+    const bag = mk(new THREE.SphereGeometry(0.06, 20, 14), new THREE.MeshPhysicalMaterial({ color: '#cfeedd', roughness: 0.25, transparent: true, opacity: 0.55, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false }));
+    bag.scale.set(0.9, 1.15, 0.6); bag.position.set(0, -0.13, 0.045); nrb.add(bag);
+    const port = mk(new THREE.CylinderGeometry(0.011, 0.011, 0.04, 14), M.maskClear); port.position.set(0, -0.07, 0.035); nrb.add(port);
+    dev.nrb = nrb; dev.nrbOut = new THREE.Object3D(); dev.nrbOut.position.set(0, -0.2, 0.05); nrb.add(dev.nrbOut);
+
+    const neb = shell(1.15); neb.position.copy(centre);
+    const pot = mk(new THREE.CylinderGeometry(0.022, 0.018, 0.06, 18), new THREE.MeshPhysicalMaterial({ color: '#e8f2f8', roughness: 0.15, transparent: true, opacity: 0.65, clearcoat: 1, depthWrite: false }));
+    pot.position.set(0, -0.095, 0.05); neb.add(pot);
+    const potFluid = mk(new THREE.CylinderGeometry(0.019, 0.016, 0.018, 16), new THREE.MeshStandardMaterial({ color: '#f5fbff', transparent: true, opacity: 0.6 }));
+    potFluid.position.set(0, -0.112, 0.05); neb.add(potFluid);
+    dev.neb = neb; dev.nebOut = new THREE.Object3D(); dev.nebOut.position.set(0, -0.13, 0.05); neb.add(dev.nebOut);
+    dev.nebVents = [new THREE.Object3D(), new THREE.Object3D()];
+    dev.nebVents[0].position.set(0.045, 0.0, 0.015); dev.nebVents[1].position.set(-0.045, 0.0, 0.015);
+    dev.nebVents.forEach((o) => neb.add(o));
+
+    // --- nasal cannula
+    const nc = new THREE.Group();
+    const side = (s) => [
+      [s * 0.006, nose.y - 0.017, nose.z - 0.016], [s * 0.022, nose.y - 0.022, nose.z - 0.022], [s * 0.05, nose.y - 0.03, nose.z - 0.05],
+      [s * 0.072, nose.y - 0.005, headCentre.z + 0.03], [s * 0.078, nose.y + 0.015, headCentre.z - 0.005], [s * 0.07, nose.y - 0.05, headCentre.z - 0.02],
+      [s * 0.03, chin.y - 0.06, chin.z - 0.06], [0, chin.y - 0.085, chin.z - 0.055],
+    ].map((p) => new THREE.Vector3(...p));
+    for (const s of [-1, 1]) nc.add(mk(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(side(s)), 40, 0.0022, 6), M.tubeGreen));
+    nc.add(mk(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-0.007, nose.y - 0.018, nose.z - 0.015), new THREE.Vector3(0.007, nose.y - 0.018, nose.z - 0.015)]), 4, 0.0028, 6), M.tubeGreen));
+    dev.nc = nc; dev.ncOut = new THREE.Object3D(); dev.ncOut.position.set(0, chin.y - 0.09, chin.z - 0.055); nc.add(dev.ncOut);
+
+    for (const k of ['nrb', 'neb', 'nc']) { dev[k].visible = false; this.frame.add(dev[k]); this.avatar.updateMatrixWorld(true); headBone.attach(dev[k]); }
+
+    // --- SpO2 finger probe (left index finger)
+    const f1 = this.b.L_Finger11.getWorldPosition(new THREE.Vector3()), f2 = this.b.L_Finger12.getWorldPosition(new THREE.Vector3());
+    const fdir = f2.clone().sub(f1).normalize();
+    const probe = new THREE.Group();
+    const pbody = mk(new THREE.BoxGeometry(0.026, 0.024, 0.042), new THREE.MeshStandardMaterial({ color: '#3b4b5c', roughness: 0.45 }));
+    probe.add(pbody);
+    const pled = mk(new THREE.BoxGeometry(0.008, 0.004, 0.012), new THREE.MeshBasicMaterial({ color: '#ff2a2a' })); pled.position.set(0, 0.013, 0); probe.add(pled);
+    probe.position.copy(f2).addScaledVector(fdir, 0.008);
+    probe.quaternion.setFromUnitVectors(Z, fdir);
+    dev.probe = probe; dev.probeOut = new THREE.Object3D(); dev.probeOut.position.set(0, 0, -0.026); probe.add(dev.probeOut);
+    probe.visible = false; this.frame.add(probe); this.b.L_Finger12.attach(probe);
+
+    // --- NIBP cuff (right upper arm)
+    const ua = this.b.R_UpperArm.getWorldPosition(new THREE.Vector3()), fa = this.b.R_Forearm.getWorldPosition(new THREE.Vector3());
+    const adir = fa.clone().sub(ua);
+    const cuff = new THREE.Group();
+    const cuffMat = new THREE.MeshStandardMaterial({ color: '#1f3556', roughness: 0.85, side: THREE.DoubleSide });
+    const cuffMesh = mk(new THREE.CylinderGeometry(0.056, 0.05, 0.13, 28, 1, true), cuffMat); cuff.add(cuffMesh);
+    const velcro = mk(new THREE.CylinderGeometry(0.057, 0.051, 0.13, 8, 1, true, 0, 0.8), new THREE.MeshStandardMaterial({ color: '#7d8da3', roughness: 0.95, side: THREE.DoubleSide })); cuff.add(velcro);
+    cuff.position.copy(ua).addScaledVector(adir, 0.48);
+    cuff.quaternion.setFromUnitVectors(Y, adir.clone().normalize());
+    dev.cuff = cuff; dev.cuffOut = new THREE.Object3D(); dev.cuffOut.position.set(0, 0.06, 0.05); cuff.add(dev.cuffOut);
+    cuff.visible = false; this.frame.add(cuff); this.b.R_UpperArm.attach(cuff);
+
+    // --- ECG leads emerge from the neckline
+    const ecg = new THREE.Object3D(); ecg.position.copy(collar).add(new THREE.Vector3(0.02, -0.01, 0.004));
+    this.frame.add(ecg); this.b.Spine2.attach(ecg); dev.ecgOut = ecg;
+
+    // --- IV cannula on the dorsum of the left hand
+    const hand = this.b.L_Hand.getWorldPosition(new THREE.Vector3()), mid = this.b.L_Finger2.getWorldPosition(new THREE.Vector3());
+    const hdir = mid.clone().sub(hand).normalize();
+    const cann = new THREE.Group();
+    cann.add(mk(new THREE.BoxGeometry(0.04, 0.003, 0.05), new THREE.MeshStandardMaterial({ color: '#f4f4f0', roughness: 0.7, transparent: true, opacity: 0.92 })));
+    const hub = mk(new THREE.CylinderGeometry(0.0045, 0.006, 0.028, 12), new THREE.MeshStandardMaterial({ color: '#e5649b', roughness: 0.4 })); hub.rotation.x = Math.PI / 2; hub.position.set(0, 0.005, -0.012); cann.add(hub);
+    const bung = mk(new THREE.CylinderGeometry(0.004, 0.004, 0.012, 10), M.plasticWhite); bung.rotation.x = Math.PI / 2; bung.position.set(0, 0.005, -0.03); cann.add(bung);
+    const handUp = this.b.L_Hand.localToWorld(this.upLocal.L_Hand.clone().multiplyScalar(100)).sub(hand).normalize();
+    cann.position.copy(hand).addScaledVector(hdir, -0.01).addScaledVector(handUp, 0.022);
+    cann.quaternion.setFromUnitVectors(Z, hdir.clone().negate());
+    dev.cannula = cann; dev.ivOut = new THREE.Object3D(); dev.ivOut.position.set(0, 0.005, -0.04); cann.add(dev.ivOut);
+    cann.visible = false; this.frame.add(cann); this.b.L_Hand.attach(cann);
+
+    this._buildTools();
+
+    // nebuliser mist particles
+    const N = 70, geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    const sprite = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); return t; })();
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.035, map: sprite, transparent: true, opacity: 0.22, depthWrite: false, color: '#ffffff' }));
+    pts.frustumCulled = false; pts.visible = false; this.scene.add(pts);
+    this.mist = { points: pts, life: new Float32Array(N), vel: new Float32Array(N * 3), N };
+  }
+
+  // Hand-held / clinical tools shown while an action is being performed
+  _buildTools() {
+    const M = materials();
+    const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; return m; };
+    const T = this.tools = {};
+    // peak flow meter (held by the patient)
+    const pef = new THREE.Group();
+    const body = mk(new THREE.CylinderGeometry(0.021, 0.021, 0.15, 18), new THREE.MeshStandardMaterial({ color: '#f2f4f6', roughness: 0.35 })); body.rotation.x = Math.PI / 2; body.position.z = 0.075; pef.add(body);
+    const scale = mk(new THREE.BoxGeometry(0.008, 0.012, 0.11), new THREE.MeshStandardMaterial({ color: '#d93a3a', roughness: 0.4 })); scale.position.set(0, 0.021, 0.08); pef.add(scale);
+    const mouthpiece = mk(new THREE.CylinderGeometry(0.014, 0.016, 0.03, 16), new THREE.MeshStandardMaterial({ color: '#cfe3f2', roughness: 0.2, transparent: true, opacity: 0.8 })); mouthpiece.rotation.x = Math.PI / 2; mouthpiece.position.z = -0.008; pef.add(mouthpiece);
+    T.pef = pef;
+    // medicine pot (oral tablets)
+    const cup = new THREE.Group();
+    cup.add(mk(new THREE.CylinderGeometry(0.02, 0.016, 0.035, 18, 1, true), new THREE.MeshStandardMaterial({ color: '#f7f7f2', roughness: 0.4, side: THREE.DoubleSide })));
+    T.cup = cup;
+    // GTN spray
+    const spray = new THREE.Group();
+    spray.add(mk(new THREE.CylinderGeometry(0.012, 0.012, 0.07, 14), new THREE.MeshStandardMaterial({ color: '#b3202a', roughness: 0.35 })));
+    const cap = mk(new THREE.CylinderGeometry(0.008, 0.01, 0.018, 12), M.plasticWhite); cap.position.y = 0.044; spray.add(cap);
+    T.spray = spray;
+    // stethoscope chest piece (tubing runs to the learner's ears)
+    const steth = new THREE.Group();
+    const disc = mk(new THREE.CylinderGeometry(0.022, 0.022, 0.01, 24), M.chrome); disc.rotation.x = Math.PI / 2; steth.add(disc);
+    const stem = mk(new THREE.CylinderGeometry(0.004, 0.004, 0.03, 8), M.chrome); stem.position.set(0, 0.02, 0.006); steth.add(stem);
+    T.steth = steth;
+    // tympanic thermometer
+    const thermo = new THREE.Group();
+    const tb = mk(new THREE.BoxGeometry(0.028, 0.11, 0.03), new THREE.MeshStandardMaterial({ color: '#eef1f4', roughness: 0.35 })); tb.position.y = -0.05; thermo.add(tb);
+    const probe = mk(new THREE.ConeGeometry(0.008, 0.03, 12), M.plasticWhite); probe.rotation.x = Math.PI / 2; probe.position.set(0, 0.008, -0.02); thermo.add(probe);
+    T.thermo = thermo;
+    // glucometer
+    const glu = new THREE.Group();
+    glu.add(mk(new THREE.BoxGeometry(0.05, 0.08, 0.018), new THREE.MeshStandardMaterial({ color: '#2a3138', roughness: 0.4 })));
+    const gs = mk(new THREE.PlaneGeometry(0.036, 0.028), new THREE.MeshBasicMaterial({ color: '#9fd8a8' })); gs.position.set(0, 0.016, 0.0095); glu.add(gs);
+    const strip = mk(new THREE.BoxGeometry(0.006, 0.03, 0.001), M.plasticWhite); strip.position.set(0, 0.052, 0); glu.add(strip);
+    T.gluco = glu;
+    for (const m of Object.values(T)) { m.visible = false; this.scene.add(m); }
+    this.stethTube = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: '#30353b', roughness: 0.5 }));
+    this.stethTube.visible = false; this.stethTube.frustumCulled = false; this.scene.add(this.stethTube);
+  }
+
+  // ------------------------------------------------------------------ reactions to care
+  react(id, dur = 4) {
+    const now = this.t, O = this.over;
+    const expr = (k, w, d) => O.expr.push({ k, w, until: now + d, from: now });
+    const hand = (side, mode, d) => { O.hand[side] = { mode, until: now + d, from: now }; };
+    const tool = (name, d) => { O.tools[name] = now + d; };
+    switch (id) {
+      case 'iv': case 'cultures': case 'tryptase': case 'vbg':
+        expr('AU_07_LidTightener', 0.7, 1.2); expr('AU_04_BrowLowerer', 0.6, 1.2); expr('AK_47_MouthStretchRight', 0.4, 0.8); hand('L', 'flinch', 0.5); O.look = { what: 'handL', until: now + 2.5 }; break;
+      case 'bm': hand('R', 'forward', Math.max(4, dur)); tool('gluco', Math.max(4, dur)); O.look = { what: 'handR', until: now + 3 }; expr('AU_07_LidTightener', 0.5, 1); break;
+      case 'adrenaline': expr('AU_07_LidTightener', 0.8, 1.3); expr('AU_04_BrowLowerer', 0.7, 1.3); expr('AK_46_MouthStretchLeft', 0.5, 0.9); this.idle.lean -= 2; break;
+      case 'o2_nrb': case 'o2_nc': case 'salbutamol': case 'ipratropium': hand('R', 'face', 2.2); break;
+      case 'pef': hand('R', 'mouth', Math.max(6, dur)); tool('pef', Math.max(6, dur)); this.blowUntil = now + Math.max(6, dur); O.look = { what: 'ahead', until: now + Math.max(6, dur) }; break;
+      case 'aspirin': case 'prednisolone': case 'cetirizine': case 'paracetamol': hand('R', 'mouth', 3.5); tool('cup', 3.5); O.look = { what: 'ahead', until: now + 3.5 }; break;
+      case 'gtn': tool('spray', 2.5); expr('AK_25_JawOpen', 0.5, 2); O.look = { what: 'up', until: now + 2 }; break;
+      case 'breathing': tool('steth', Math.max(8, dur)); O.deep = now + Math.max(8, dur); break;
+      case 'exposure': case 'obs_set': tool('thermo', 3.5); O.look = { what: 'ahead', until: now + 3.5 }; break;
+      case 'nibp': O.look = { what: 'cuff', until: now + 3 }; break;
+      case 'introduce': case 'q_reassure': O.nod = now + 1.6; expr('AK_44_MouthSmileLeft', 0.25, 2); expr('AK_45_MouthSmileRight', 0.25, 2); break;
+      case 'position': this.idle.lean = -3; break;
+      default: break;
+    }
+  }
+
+  // ------------------------------------------------------------------ devices / cables
+  setDevices(d, env) {
+    Object.assign(this.devices, d);
+    const dev = this.dev; if (!dev) return;
+    dev.probe.visible = dev.cuff.visible = this.devices.monitor;
+    dev.nrb.visible = this.devices.o2 === 'nrb';
+    dev.nc.visible = this.devices.o2 === 'nc';
+    dev.neb.visible = this.devices.o2 === 'neb';
+    dev.cannula.visible = this.devices.iv;
+    this.mist.points.visible = this.devices.o2 === 'neb';
+    this.cables.forEach((c) => c.dispose()); this.cables = [];
+    const M = materials();
+    const mon = env.monitor.cableAnchor, o2 = env.flowmeter.outletWorld;
+    if (this.devices.monitor) {
+      this.cables.push(new Cable(this.scene, dev.probeOut, mon, { radius: 0.0025, mat: M.cableGrey, sag: 0.35, via: [[0.42, 0.78, -0.1]] }));
+      this.cables.push(new Cable(this.scene, dev.cuffOut, mon, { radius: 0.004, mat: M.cableGrey, sag: 0.2, via: [[-0.2, 1.2, -0.75], [0.3, 1.25, -1.1]] }));
+      this.cables.push(new Cable(this.scene, dev.ecgOut, mon, { radius: 0.003, mat: M.cable, sag: 0.25, via: [[0.25, 1.05, -0.45]] }));
+    }
+    const o2src = { nrb: dev.nrbOut, nc: dev.ncOut, neb: dev.nebOut }[this.devices.o2];
+    if (o2src) this.cables.push(new Cable(this.scene, o2src, o2, { radius: 0.0035, mat: M.tubeGreen, sag: 0.3, via: [[-0.32, 0.92, -0.35], [-0.5, 0.95, -1.1]] }));
+    if (this.devices.iv && this.devices.fluids) {
+      const drip = env.iv.bagGroup; drip.updateMatrixWorld(true);
+      const end = drip.localToWorld(new THREE.Vector3(0, -0.19, 0));
+      this.cables.push(new Cable(this.scene, dev.ivOut, end, { radius: 0.0022, mat: M.tubeClear, sag: 0.25, via: [[0.42, 0.95, -0.5]] }));
+    }
+  }
+
+  // ------------------------------------------------------------------ behaviour API
+  setSigns(s) { Object.assign(this.signs, s); }
+  speak(text, duration) { this.speech = { text: text.toLowerCase(), dur: Math.max(0.6, duration), t: 0 }; this.analyser = null; }
+  speakAudio(analyser, duration) { this.analyser = analyser; this.speech = null; this.audioUntil = this.t + duration; }
+  stopSpeaking() { this.speech = null; }
+  doCough(n = 2) { this.coughQueue = n; }
+  get isSpeaking() { return !!this.speech; }
+  headWorldPosition(v = new THREE.Vector3()) { return this.b ? this.b.Head.getWorldPosition(v).add(_a.set(0, 0.12, 0)) : v.set(0, 1.5, -0.4); }
+
+  // ------------------------------------------------------------------ bone helpers
+  _rotWorld(bone, qWorld) {
+    const pw = bone.parent.getWorldQuaternion(_q3);
+    const bw = bone.getWorldQuaternion(_q4);
+    bone.quaternion.copy(pw.invert().multiply(_q2.copy(qWorld).multiply(bw)));
+    bone.updateMatrixWorld(true);
+  }
+  _rotAxis(bone, axisWorld, angle) { this._rotWorld(bone, _q1.setFromAxisAngle(axisWorld, angle)); }
+  _aim(bone, child, dir) {
+    const bp = bone.getWorldPosition(_a), cp = child.getWorldPosition(_b);
+    _c.subVectors(cp, bp).normalize();
+    this._rotWorld(bone, _q1.setFromUnitVectors(_c, _d.copy(dir).normalize()));
+  }
+  // Analytic two-bone IK (shoulder-elbow-wrist) with a pole hint for the elbow.
+  _ik(upper, lower, end, target, pole) {
+    const a = upper.getWorldPosition(new THREE.Vector3());
+    const b = lower.getWorldPosition(new THREE.Vector3());
+    const c = end.getWorldPosition(new THREE.Vector3());
+    const la = a.distanceTo(b), lb = b.distanceTo(c);
+    const toT = target.clone().sub(a); const d = THREE.MathUtils.clamp(toT.length(), Math.abs(la - lb) + 1e-3, la + lb - 1e-3);
+    const dir = toT.normalize();
+    const x = (la * la - lb * lb + d * d) / (2 * d), h = Math.sqrt(Math.max(0, la * la - x * x));
+    const pv = pole.clone().sub(a); pv.addScaledVector(dir, -pv.dot(dir)).normalize();
+    const elbow = a.clone().addScaledVector(dir, x).addScaledVector(pv, h);
+    this._aim(upper, lower, elbow.clone().sub(a));
+    const e2 = lower.getWorldPosition(new THREE.Vector3());
+    this._aim(lower, end, a.copy(dir).multiplyScalar(d).add(upper.getWorldPosition(new THREE.Vector3())).sub(e2));
+  }
+  _palmNormal(side) {
+    const b = this.b;
+    const h = b[`${side}_Hand`].getWorldPosition(new THREE.Vector3());
+    const a = b[`${side}_Finger1`].getWorldPosition(new THREE.Vector3()).sub(b[`${side}_Finger4`].getWorldPosition(new THREE.Vector3()));
+    const f = b[`${side}_Finger2`].getWorldPosition(new THREE.Vector3()).sub(h);
+    return { n: a.cross(f).normalize().multiplyScalar(side === 'L' ? -this.palmSign : this.palmSign), f: f.normalize() };
+  }
+  // Pronate/supinate (forearm roll + wrist) so the palm faces the wanted direction.
+  _palm(side, want) {
+    const b = this.b, fore = b[`${side}_Forearm`], hand = b[`${side}_Hand`];
+    const axis = hand.getWorldPosition(new THREE.Vector3()).sub(fore.getWorldPosition(new THREE.Vector3())).normalize();
+    const signed = (cur) => {
+      const c = cur.clone().addScaledVector(axis, -cur.dot(axis)).normalize();
+      const w = want.clone().addScaledVector(axis, -want.dot(axis)).normalize();
+      return Math.atan2(c.clone().cross(w).dot(axis), c.dot(w));
+    };
+    const ang = THREE.MathUtils.clamp(signed(this._palmNormal(side).n), -2.2, 2.2);
+    this._rotAxis(fore, axis, ang * 0.75);
+    const { n, f } = this._palmNormal(side);
+    const c = n.clone().addScaledVector(f, -n.dot(f)).normalize(), w = want.clone().addScaledVector(f, -want.dot(f)).normalize();
+    this._rotAxis(hand, f, THREE.MathUtils.clamp(Math.atan2(c.clone().cross(w).dot(f), c.dot(w)), -0.8, 0.8));
+  }
+  _curlFingers(side, amount) {
+    const b = this.b, hand = b[`${side}_Hand`];
+    const idx = b[`${side}_Finger1`].getWorldPosition(new THREE.Vector3()), pinky = b[`${side}_Finger4`].getWorldPosition(new THREE.Vector3());
+    const axis = idx.sub(pinky).normalize();
+    if (side === 'R') axis.negate();
+    for (const f of [1, 2, 3, 4]) {
+      const k = 1 + (f - 1) * 0.12;
+      for (const [j, base] of [['', 0.35], ['1', 0.55], ['2', 0.35]]) this._rotAxis(b[`${side}_Finger${f}${j}`], axis, -amount * base * k);
+    }
+    this._rotAxis(b[`${side}_Finger0`], axis, -amount * 0.15);
+    void hand;
+  }
+
+  // ------------------------------------------------------------------ per-frame
+  update(dt, camera) {
+    if (!this.loaded) return;
+    this.t += dt;
+    const s = this.signs, b = this.b, P = this.pose, target = POSTURES[s.posture] || POSTURES.upright;
+    for (const k of ['recline', 'slump', 'shoulderUp']) P[k] = smooth(P[k], target[k], 1.5, dt);
+    P.handL = target.handL; P.handR = target.handR;
+
+    // reset to bind pose
+    for (const [bone, q] of this.rest) bone.quaternion.copy(q);
+    this.avatar.updateMatrixWorld(true);
+
+    // breathing cycle (obstructive disease: shorter inspiration, prolonged expiration)
+    const deep = this.over.deep > this.t;
+    const rr = deep ? Math.min(12, Math.max(4, s.rr || 14)) : Math.max(4, s.rr || 14);
+    this.breathPhase += dt * rr / 60;
+    const ph = this.breathPhase % 1, fi = 0.42 - 0.14 * s.obstructive;
+    const breath = ph < fi ? ease(ph / fi) : 1 - ease((ph - fi) / (1 - fi));
+    const depth = (0.45 + s.distress * 0.9) * (deep ? 1.6 : 1);
+    this.breath = breath;
+
+    // cough impulse
+    if (this.coughQueue > 0 && this.cough <= 0) { this.cough = 0.55; this.coughQueue--; this.onCough && this.onCough(); }
+    const coughV = this.cough > 0 ? Math.sin((1 - this.cough / 0.55) * Math.PI) : 0;
+    this.cough -= dt;
+
+    // ---- torso: pelvis tilt + spine curve
+    const recl = (P.recline - coughV * 14) * D2R;
+    const torsoDir = _e.set(0, Math.cos(recl), -Math.sin(recl));
+    this._aim(b.Pelvis, b.Spine, torsoDir);
+    const sl = P.slump * D2R;
+    this._aim(b.Spine1, b.Spine2, _e.set(0, Math.cos(recl - sl * 0.6), -Math.sin(recl - sl * 0.6)));
+    this._aim(b.Spine2, b.Neck, _e.set(0, Math.cos(recl - sl - 0.08), -Math.sin(recl - sl - 0.08)));
+    // inhalation: thoracic extension, shoulder elevation (accessory muscles)
+    this._rotAxis(b.Spine2, X, -breath * depth * 2.2 * D2R);
+    const shrug = (P.shoulderUp * 7 + breath * depth * (1.5 + 5 * s.distress)) * D2R;
+    this._rotAxis(b.L_Clavicle, Z, shrug); this._rotAxis(b.R_Clavicle, Z, -shrug);
+    this._aim(b.Neck, b.Head, _e.set(0, Math.cos(recl - 0.35), -Math.sin(recl - 0.35)));
+
+    // rigors / tremor
+    if (s.rigor > 0.01) {
+      const n = (f, o) => Math.sin(this.t * f + o) * 0.6 + Math.sin(this.t * f * 1.7 + o * 2.1) * 0.4;
+      this._rotAxis(b.Spine2, X, n(41, 0) * s.rigor * 0.9 * D2R);
+      this._rotAxis(b.Spine1, Z, n(37, 1) * s.rigor * 0.7 * D2R);
+      this._rotAxis(b.L_Clavicle, Z, n(47, 2) * s.rigor * 1.2 * D2R); this._rotAxis(b.R_Clavicle, Z, n(43, 3) * s.rigor * 1.2 * D2R);
+    }
+
+    // ---- legs: extended on the trolley, knees softly flexed, feet relaxed
+    for (const [side, sx] of [['L', 1], ['R', -1]]) {
+      this._aim(b[`${side}_Thigh`], b[`${side}_Calf`], _e.set(sx * 0.07, -0.02, 1));
+      this._aim(b[`${side}_Calf`], b[`${side}_Foot`], _e.set(sx * 0.03, -0.1, 1));
+      this._aim(b[`${side}_Foot`], b[`${side}_Toe0`], _e.set(sx * 0.25, 0.85, 0.45));
+    }
+
+    // ---- head and eyes follow the nurse (before the arms, so hand-to-mouth targets use the final head pose)
+    if (camera) this._look(dt, camera);
+
+    // ---- idle weight shifts (small torso lean/roll changes every few seconds)
+    const I = this.idle; I.shiftT -= dt;
+    if (I.shiftT <= 0) { I.shiftT = 6 + Math.random() * 12; I.leanT = (Math.random() - 0.5) * 5; I.rollT = (Math.random() - 0.5) * 4; }
+    I.lean = smooth(I.lean, I.leanT, 0.8, dt); I.roll = smooth(I.roll, I.rollT, 0.8, dt);
+    this._rotAxis(b.Spine1, X, I.lean * 0.5 * D2R); this._rotAxis(b.Spine1, Z, I.roll * 0.5 * D2R);
+    // nod (acknowledging the nurse) and deep breaths for auscultation
+    if (this.over.nod > this.t) this._rotAxis(b.Neck, X, Math.sin((this.over.nod - this.t) * 7) * 5 * D2R);
+
+    // ---- arms via IK to clinically meaningful hand positions
+    for (const [side, sx] of [['L', 1], ['R', -1]]) {
+      const ov = this.over.hand[side];
+      if (ov && ov.until < this.t) this.over.hand[side] = null;
+      const mode0 = side === 'L' ? P.handL : P.handR;
+      const mode = this.over.hand[side] && this.over.hand[side].mode !== 'flinch' ? this.over.hand[side].mode : mode0;
+      const tgt = this._handTarget(side, sx, mode);
+      if (this.over.hand[side] && this.over.hand[side].mode === 'flinch') tgt.y += Math.sin(Math.min(1, (this.t - this.over.hand[side].from) / 0.5) * Math.PI) * 0.06;
+      const fid = this.t * 0.35 + (side === 'L' ? 0 : 7);
+      tgt.x += Math.sin(fid) * 0.008; tgt.z += Math.sin(fid * 1.3 + 1) * 0.01;
+      const tremor = this.signs.tremor || 0;
+      if (tremor > 0) { tgt.x += Math.sin(this.t * 53 + sx) * 0.002 * tremor; tgt.y += Math.sin(this.t * 61) * 0.002 * tremor; }
+      const prev = this.handTargets[side];
+      this.handTargets[side] = prev ? prev.lerp(tgt, 1 - Math.exp(-3 * dt)) : tgt.clone();
+      const sh = b[`${side}_UpperArm`].getWorldPosition(new THREE.Vector3());
+      const pole = sh.clone().add(_a.set(sx * 0.45, -0.35, -0.3));
+      this._ik(b[`${side}_UpperArm`], b[`${side}_Forearm`], b[`${side}_Hand`], this.handTargets[side], pole);
+      // wrist: fingers point forward and down onto the thigh/knee
+      const hd = (mode === 'mouth' || mode === 'face') ? _e.set(-sx * 0.6, 0.6, 0.45) : mode === 'forward' ? _e.set(-sx * 0.1, -0.15, 1) : mode === 'chest' ? _e.set(-sx * 0.9, 0.3, -0.1) : mode === 'neck' ? _e.set(-sx * 0.75, 0.55, -0.1) : mode === 'knee' ? _e.set(-sx * 0.15, -0.85, 0.5) : _e.set(-sx * 0.25, -0.55, 0.8);
+      this._aim(b[`${side}_Hand`], b[`${side}_Finger2`], hd);
+      const cq = b.Spine2.getWorldQuaternion(new THREE.Quaternion());
+      const palmWant = (mode === 'chest' || mode === 'neck' || mode === 'face') ? this.fwdLocal.Spine2.clone().applyQuaternion(cq).negate() : new THREE.Vector3(sx * 0.25, -1, 0).normalize();
+      this._palm(side, palmWant);
+      this._curlFingers(side, mode === 'chest' ? 1.25 : mode === 'mouth' ? 1.15 : mode === 'neck' ? 0.6 : mode === 'forward' ? 0.3 : 0.55);
+    }
+
+
+    // ---- face
+    this._face(dt, breath, coughV);
+    this._updateTools(camera);
+
+    // ---- skin signs
+    const U = this.skinU;
+    U.uPallor.value = smooth(U.uPallor.value, s.pallor, 0.5, dt);
+    U.uCyan.value = smooth(U.uCyan.value, s.cyanosis, 0.5, dt);
+    U.uFlush.value = smooth(U.uFlush.value, s.flush, 0.5, dt);
+    U.uHives.value = smooth(U.uHives.value, s.hives, 0.4, dt);
+    U.uSweat.value = smooth(U.uSweat.value, s.sweat, 0.4, dt);
+    U.uMottle.value = smooth(U.uMottle.value, s.mottle, 0.4, dt);
+
+    // ---- devices
+    this._updateMist(dt);
+    this._cableTimer = (this._cableTimer || 0) - dt;
+    if (this._cableTimer <= 0) { this.cables.forEach((c) => c.update()); this._cableTimer = this.low ? 0.5 : 0.2; }
+  }
+
+  _handTarget(side, sx, mode) {
+    const b = this.b;
+    const thigh = b[`${side}_Thigh`].getWorldPosition(new THREE.Vector3());
+    const knee = b[`${side}_Calf`].getWorldPosition(new THREE.Vector3());
+    const chest = b.Spine2.getWorldPosition(new THREE.Vector3());
+    const chestFwd = this.fwdLocal.Spine2.clone().applyQuaternion(b.Spine2.getWorldQuaternion(new THREE.Quaternion()));
+    const chestUp = this.upLocal.Spine2.clone().applyQuaternion(b.Spine2.getWorldQuaternion(new THREE.Quaternion()));
+    const mouth = this.b.Head.localToWorld(this.headLocal.mouth.clone());
+    const headFwd = this.fwdLocal.Head.clone().applyQuaternion(b.Head.getWorldQuaternion(new THREE.Quaternion()));
+    switch (mode) {
+      case 'mouth': return mouth.addScaledVector(headFwd, 0.15).add(_a.set(-sx * 0.02, -0.04, 0));
+      case 'face': return mouth.addScaledVector(headFwd, 0.09).add(_a.set(-sx * 0.05, 0.0, 0));
+      case 'forward': return chest.addScaledVector(chestFwd, 0.38).addScaledVector(chestUp, -0.18).add(_a.set(sx * 0.12, 0, 0));
+      case 'knee': return knee.add(_a.set(-sx * 0.01, 0.085, -0.02));
+      case 'chest': return chest.addScaledVector(chestFwd, 0.16).addScaledVector(chestUp, 0.05).add(_a.set(sx * 0.02, 0, 0));
+      case 'neck': {
+        const n = b.Neck.getWorldPosition(new THREE.Vector3());
+        const scratch = Math.sin(this.t * 2.2) * 0.012;
+        return n.addScaledVector(chestFwd, 0.09).addScaledVector(chestUp, -0.06 + scratch).add(_a.set(sx * 0.02, 0, 0));
+      }
+      case 'thigh': return thigh.lerp(knee, 0.35).add(_a.set(sx * 0.07, 0.07, 0));
+      default: return thigh.lerp(knee, 0.5).add(_a.set(-sx * 0.035, 0.1, 0));
+    }
+  }
+
+  _look(dt, camera) {
+    const b = this.b, s = this.signs;
+    const camPos = camera.getWorldPosition(new THREE.Vector3());
+    // saccades + occasional glance away
+    this.saccadeTimer -= dt;
+    if (this.saccadeTimer <= 0) {
+      this.saccadeTimer = 0.6 + Math.random() * 2.2;
+      this.saccade.set((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.05, 0);
+      if (Math.random() < 0.12 + s.drowsy * 0.3 && !this.speech) this.glanceAway = 0.8 + Math.random() * 1.4;
+    }
+    this.glanceAway -= dt;
+    const target = camPos.clone().add(this.saccade);
+    if (this.glanceAway > 0) target.add(_a.set(0.6, -0.5, 0.8));
+    const lo = this.over.look;
+    if (lo && lo.until > this.t) {
+      if (lo.what === 'handL') b.L_Hand.getWorldPosition(target);
+      else if (lo.what === 'handR') b.R_Hand.getWorldPosition(target);
+      else if (lo.what === 'cuff') b.R_UpperArm.getWorldPosition(target).lerp(b.R_Forearm.getWorldPosition(_a), 0.5);
+      else if (lo.what === 'up') target.copy(b.Head.getWorldPosition(_a)).add(_b.set(0, 1, 0.4));
+      else if (lo.what === 'ahead') { const cq0 = b.Spine2.getWorldQuaternion(new THREE.Quaternion()); target.copy(b.Head.getWorldPosition(_a)).add(this.fwdLocal.Spine2.clone().applyQuaternion(cq0)).add(_b.set(0, -0.15, 0)); }
+    }
+
+    const head = b.Head, hp = head.getWorldPosition(new THREE.Vector3());
+    const cq = b.Spine2.getWorldQuaternion(new THREE.Quaternion());
+    const fwd = this.fwdLocal.Spine2.clone().applyQuaternion(cq), up = this.upLocal.Spine2.clone().applyQuaternion(cq);
+    const right = fwd.clone().cross(up).normalize();
+    const want = target.sub(hp).normalize();
+    let yaw = Math.atan2(want.dot(right), want.dot(fwd)), pitch = Math.atan2(want.dot(up), Math.hypot(want.dot(right), want.dot(fwd)));
+    const gain = 1 - s.drowsy * 0.55;
+    yaw = THREE.MathUtils.clamp(yaw * gain, -1.15, 1.15);
+    pitch = THREE.MathUtils.clamp(pitch * gain - s.drowsy * 0.35 - s.distress * 0.05, -0.65, 0.45);
+    const desired = fwd.clone().multiplyScalar(Math.cos(pitch) * Math.cos(yaw)).addScaledVector(right, Math.cos(pitch) * Math.sin(yaw)).addScaledVector(up, Math.sin(pitch)).normalize();
+    this.lookDir.lerp(desired, 1 - Math.exp(-dt * (3.2 - s.drowsy * 2))).normalize();
+
+    const headFwd = () => this.fwdLocal.Head.clone().applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
+    const q = new THREE.Quaternion().setFromUnitVectors(headFwd(), this.lookDir);
+    this._rotWorld(b.Neck, IDQ.clone().slerp(q, 0.45));
+    this._rotWorld(head, new THREE.Quaternion().setFromUnitVectors(headFwd(), this.lookDir));
+    // eyes: track the camera within ±25° of the head direction
+    const hf = headFwd();
+    for (const e of ['LEye', 'REye']) {
+      const eb = b[e]; if (!eb) continue;
+      const ep = eb.getWorldPosition(new THREE.Vector3());
+      const d = camPos.clone().add(this.glanceAway > 0 ? _a.set(0.6, -0.5, 0.8) : _a.set(0, 0, 0)).sub(ep).normalize();
+      const ang = d.angleTo(hf);
+      if (ang > 0.44) d.copy(hf).lerp(d, 0.44 / ang).normalize();
+      const cur = this.fwdLocal[e].clone().applyQuaternion(eb.getWorldQuaternion(new THREE.Quaternion()));
+      this._rotWorld(eb, new THREE.Quaternion().setFromUnitVectors(cur, d));
+    }
+  }
+
+  _face(dt, breath, coughV) {
+    const s = this.signs, t = this.t;
+    const painPulse = 0.65 + 0.35 * Math.max(0, Math.sin(t * 0.9) * Math.sin(t * 0.37 + 1));
+    const W = {
+      AK_03_BrowInnerUp: 0.55 * s.anxiety + 0.4 * s.distress,
+      AU_04_BrowLowerer: 0.7 * s.pain * painPulse + 0.15 * s.distress,
+      AU_07_LidTightener: 0.55 * s.pain * painPulse,
+      AU_09_NoseWrinkler: 0.35 * s.pain * Math.max(0, painPulse - 0.7) * 3,
+      AU_10_UpperLipRaiser: 0.3 * s.pain * Math.max(0, painPulse - 0.6) * 2.5,
+      AK_21_EyeWideLeft: 0.35 * s.anxiety * (1 - s.drowsy), AK_22_EyeWideRight: 0.35 * s.anxiety * (1 - s.drowsy),
+      AU_41_LidDroop: 0.65 * s.drowsy,
+      AK_30_MouthFrownLeft: 0.25 * Math.max(s.pain, s.anxiety) + 0.2 * s.drowsy, AK_31_MouthFrownRight: 0.25 * Math.max(s.pain, s.anxiety) + 0.2 * s.drowsy,
+      AU_25_LipsPart: 0.2 * s.distress + breath * 0.45 * s.distress + coughV * 0.6,
+      AK_25_JawOpen: breath * 0.28 * s.distress + 0.05 * s.distress + coughV * 0.45,
+      HB_14_NosetrilInflated: breath * 0.9 * Math.min(1, s.distress * 1.3),
+      AK_46_MouthStretchLeft: 0.25 * s.distress * breath, AK_47_MouthStretchRight: 0.25 * s.distress * breath,
+      AK_19_EyeSquintLeft: coughV * 0.8, AK_20_EyeSquintRight: coughV * 0.8,
+    };
+    // transient reaction expressions (wince, smile, open mouth)
+    this.over.expr = this.over.expr.filter((e) => e.until > this.t);
+    for (const e of this.over.expr) { const k = Math.sin(Math.min(1, (this.t - e.from) / (e.until - e.from)) * Math.PI); W[e.k] = Math.max(W[e.k] || 0, e.w * k); }
+    if (this.blowUntil > this.t) { const ph = ((this.blowUntil - this.t) % 2) / 2; W.AA_VI_14_U = ph < 0.4 ? 0.8 : 0.3; W.AU_25_LipsPart = 0.3; }
+    // smooth slow expression channels
+    for (const [k, v] of Object.entries(W)) {
+      const fast = /LipsPart|JawOpen|Nosetril|Stretch|Squint|AA_VI|LidTightener|BrowLowerer/.test(k);
+      this.morph[k] = fast ? v : smooth(this.morph[k] || 0, v, 2, dt);
+    }
+    // blinks (more frequent when anxious, slow and heavy when drowsy)
+    this.blinkTimer -= dt;
+    if (this.blinkTimer <= 0 && this.blinkT < 0) { this.blinkT = 0; this.blinkTimer = (2 + Math.random() * 4) * (1 - s.anxiety * 0.4) * (1 + s.drowsy); }
+    let blink = 0;
+    if (this.blinkT >= 0) { const dur = 0.16 + s.drowsy * 0.25; this.blinkT += dt; blink = Math.sin(Math.min(1, this.blinkT / dur) * Math.PI); if (this.blinkT > dur) this.blinkT = -1; }
+    const lidDroop = this.morph.AU_41_LidDroop || 0;
+    this.morph.AK_09_EyeBlinkLeft = Math.min(1, blink + lidDroop * 0.25);
+    this.morph.AK_10_EyeBlinkRight = Math.min(1, blink + lidDroop * 0.25);
+
+    // visemes from the current utterance
+    for (const v of VISEMES) this.vis[v] = smooth(this.vis[v] || 0, 0, 18, dt);
+    if (this.speech) {
+      const sp = this.speech; sp.t += dt;
+      const i = Math.floor((sp.t / sp.dur) * sp.text.length);
+      if (i >= sp.text.length) this.speech = null;
+      else {
+        const ch = sp.text[i], two = sp.text.substr(i, 2);
+        const v = two === 'th' ? 'AA_VI_03_TH' : two === 'sh' || two === 'ch' ? 'AA_VI_06_CH' : VIS[ch] || 'AA_VI_00_Sil';
+        const amp = /[.,!?…]/.test(ch) ? 0 : 0.8 + 0.2 * Math.sin(sp.t * 23);
+        this.vis[v] = smooth(this.vis[v], amp, 30, dt);
+      }
+    }
+    if (this.analyser && this.audioUntil > this.t) {
+      const buf = this._abuf || (this._abuf = new Uint8Array(this.analyser.fftSize));
+      this.analyser.getByteTimeDomainData(buf);
+      let e = 0; for (let i = 0; i < buf.length; i++) { const d = (buf[i] - 128) / 128; e += d * d; }
+      const amp = Math.min(1, Math.sqrt(e / buf.length) * 6);
+      this.audioLevel = smooth(this.audioLevel, amp, 25, dt);
+      const alt = Math.sin(this.t * 17) > 0;
+      this.vis.AA_VI_10_aa = this.audioLevel * (alt ? 0.9 : 0.5); this.vis.AA_VI_13_O = this.audioLevel * (alt ? 0.2 : 0.5); this.vis.AA_VI_11_E = this.audioLevel * 0.25;
+    }
+    for (const m of this.morphMeshes) {
+      const dict = m.morphTargetDictionary, inf = m.morphTargetInfluences;
+      for (const name in dict) inf[dict[name]] = Math.min(1, (this.morph[name] || 0) + (this.vis[name] || 0) * (name === 'AA_VI_00_Sil' ? 0 : 0.9));
+    }
+  }
+
+  _updateTools(camera) {
+    const T = this.tools; if (!T) return;
+    const b = this.b, now = this.t, on = (n) => (this.over.tools[n] || 0) > now;
+    const hq = b.Head.getWorldQuaternion(new THREE.Quaternion());
+    const headFwd = this.fwdLocal.Head.clone().applyQuaternion(hq), headUp = this.upLocal.Head.clone().applyQuaternion(hq);
+    const mouth = b.Head.localToWorld(this.headLocal.mouth.clone());
+    T.pef.visible = on('pef');
+    if (T.pef.visible) { T.pef.position.copy(mouth).addScaledVector(headFwd, 0.012); T.pef.quaternion.setFromUnitVectors(Z, headFwd); }
+    T.cup.visible = on('cup');
+    if (T.cup.visible) { b.R_Hand.getWorldPosition(T.cup.position).addScaledVector(headUp, 0.03); T.cup.quaternion.identity(); }
+    T.spray.visible = on('spray');
+    if (T.spray.visible) { T.spray.position.copy(mouth).addScaledVector(headFwd, 0.06).addScaledVector(headUp, -0.01); T.spray.quaternion.setFromUnitVectors(Y, headFwd.clone().multiplyScalar(-1).add(headUp).normalize()); }
+    T.thermo.visible = on('thermo');
+    if (T.thermo.visible) { const ear = b.Head.localToWorld(this.headLocal.ear.clone()); const right = headFwd.clone().cross(headUp).normalize(); T.thermo.position.copy(ear).addScaledVector(right, 0.03); T.thermo.quaternion.setFromUnitVectors(Z, right.clone().negate()); }
+    T.gluco.visible = on('gluco');
+    if (T.gluco.visible) { const f1 = b.R_Finger31.getWorldPosition(new THREE.Vector3()), f2 = b.R_Finger32.getWorldPosition(new THREE.Vector3()); const tip = f2.clone().addScaledVector(f2.clone().sub(f1).normalize(), 0.02); T.gluco.position.copy(tip).add(_a.set(0, -0.055, 0.015)); T.gluco.quaternion.identity(); }
+    T.steth.visible = this.stethTube.visible = on('steth');
+    if (T.steth.visible && camera) {
+      const cq = b.Spine2.getWorldQuaternion(new THREE.Quaternion());
+      const cf = this.fwdLocal.Spine2.clone().applyQuaternion(cq), cu = this.upLocal.Spine2.clone().applyQuaternion(cq);
+      const p = this.dev.ecgOut.getWorldPosition(new THREE.Vector3()).addScaledVector(cu, -0.08 + Math.sin(now * 0.4) * 0.02).addScaledVector(cf, 0.035).add(_a.set(-0.03 + Math.sin(now * 0.5) * 0.04, 0, 0));
+      T.steth.position.copy(p); T.steth.quaternion.setFromUnitVectors(Z, cf);
+      if (!this._stethT || now - this._stethT > 0.15) {
+        this._stethT = now;
+        const ear = camera.getWorldPosition(new THREE.Vector3()).add(_a.set(0, -0.12, 0));
+        const mid = p.clone().lerp(ear, 0.5); mid.y = Math.min(p.y, ear.y) - 0.18;
+        const old = this.stethTube.geometry;
+        this.stethTube.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([p.clone().addScaledVector(cf, 0.01), p.clone().addScaledVector(cf, 0.06), mid, ear]), 32, 0.004, 6, false);
+        old.dispose();
+      }
+    }
+  }
+
+  _updateMist(dt) {
+    const m = this.mist; if (!m || !m.points.visible) return;
+    const pos = m.points.geometry.attributes.position;
+    const vents = this.dev.nebVents.map((o) => o.getWorldPosition(new THREE.Vector3()));
+    for (let i = 0; i < m.N; i++) {
+      m.life[i] -= dt;
+      if (m.life[i] <= 0) {
+        const v = vents[i % 2];
+        m.life[i] = 0.8 + Math.random() * 1.2;
+        pos.setXYZ(i, v.x + (Math.random() - 0.5) * 0.01, v.y, v.z + (Math.random() - 0.5) * 0.01);
+        const sx = i % 2 ? -1 : 1;
+        m.vel[i * 3] = sx * (0.03 + Math.random() * 0.04); m.vel[i * 3 + 1] = 0.05 + Math.random() * 0.05; m.vel[i * 3 + 2] = (Math.random() - 0.2) * 0.04;
+        // exhalation pushes more mist out
+      }
+      const push = 0.6 + (1 - this.breath) * 0.9;
+      pos.setXYZ(i, pos.getX(i) + m.vel[i * 3] * dt * push, pos.getY(i) + m.vel[i * 3 + 1] * dt, pos.getZ(i) + m.vel[i * 3 + 2] * dt * push);
+    }
+    pos.needsUpdate = true;
+  }
+}

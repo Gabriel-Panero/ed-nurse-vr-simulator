@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><title>Avatar converter (Rocketbox FBX to GLB)</title>
+<style>body{font:16px/1.5 system-ui,Arial,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;background:#0f1720;color:#eef3f8}code{background:#1f2d3b;padding:2px 6px;border-radius:4px}input,button{font-size:16px}#log{white-space:pre-wrap;background:#18232f;padding:14px;border-radius:10px;min-height:80px}</style>
+<script type="importmap">{"imports":{"three":"../vendor/three/three.module.js","three/addons/":"./addons/"}}</script></head>
+<body>
+<h1>Add a new patient avatar</h1>
+<ol>
+<li>Pick an avatar from <a href="https://github.com/microsoft/Microsoft-Rocketbox" style="color:#5cc8ff">Microsoft Rocketbox</a> (MIT licence), for example <code>Assets/Avatars/Adults/Male_Adult_05</code>.</li>
+<li>Choose its <code>Export/&lt;Name&gt;_facial.fbx</code> below. The tool keeps 38 facial blendshapes (visemes, ARKit, FACS) and splits head/body/hair meshes.</li>
+<li>Save the GLB as <code>assets/patients/&lt;Name&gt;/&lt;Name&gt;.glb</code>, then run <code>python3 tools/convert_textures.py &lt;Adults folder&gt; &lt;Name&gt;</code> for the textures.</li>
+<li>Register it in <code>AVATARS</code> (src/patient/patient.js) with its texture prefix, e.g. <code>m009</code>, and set <code>avatar:</code> in a scenario.</li>
+</ol>
+<p><input type="file" id="f" accept=".fbx"></p>
+<div id="log">Waiting for an FBX file...</div>
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+const out = document.getElementById('log');
+const KEEP = [
+  'AA_VI_00_Sil','AA_VI_01_PP','AA_VI_02_FF','AA_VI_03_TH','AA_VI_04_DD','AA_VI_05_KK','AA_VI_06_CH','AA_VI_07_SS',
+  'AA_VI_08_nn','AA_VI_09_RR','AA_VI_10_aa','AA_VI_11_E','AA_VI_12_I','AA_VI_13_O','AA_VI_14_U',
+  'AK_01_BrowDownLeft','AK_02_BrowDownRight','AK_03_BrowInnerUp','AK_09_EyeBlinkLeft','AK_10_EyeBlinkRight',
+  'AK_19_EyeSquintLeft','AK_20_EyeSquintRight','AK_21_EyeWideLeft','AK_22_EyeWideRight','AK_25_JawOpen',
+  'AK_30_MouthFrownLeft','AK_31_MouthFrownRight','AK_44_MouthSmileLeft','AK_45_MouthSmileRight',
+  'AK_46_MouthStretchLeft','AK_47_MouthStretchRight','AU_04_BrowLowerer','AU_07_LidTightener','AU_09_NoseWrinkler',
+  'AU_10_UpperLipRaiser','AU_25_LipsPart','AU_41_LidDroop','HB_14_NosetrilInflated'
+];
+
+
+const manager = new THREE.LoadingManager();
+manager.addHandler(/\.(tga|png|jpg)$/i, { load(){ return new THREE.Texture(); }, setPath(){return this}, setCrossOrigin(){return this}, setRequestHeader(){return this} });
+document.getElementById('f').addEventListener('change', async (ev) => {
+  const file = ev.target.files[0]; if (!file) return;
+  out.textContent = 'Converting ' + file.name + ' ...';
+  const obj = new FBXLoader(manager).parse(await file.arrayBuffer(), '');
+  const log = [];
+  obj.animations = [];
+  const src = []; obj.traverse(o => { if (o.isSkinnedMesh) src.push(o); });
+  for (const mesh of src) {
+    const g = mesh.geometry;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const names = (mesh.morphTargetDictionary ? Object.keys(mesh.morphTargetDictionary).sort((a,b)=>mesh.morphTargetDictionary[a]-mesh.morphTargetDictionary[b]) : []).map(n => n.replace(/^.*\./, ''));
+    const keepIdx = KEEP.map(k => names.indexOf(k)).filter(i => i >= 0);
+    const index = g.index ? g.index.array : null;
+    mats.forEach((m, mi) => {
+      // gather the triangles of this material
+      const tri = [];
+      for (const grp of g.groups.length ? g.groups : [{ start: 0, count: index ? index.length : g.attributes.position.count, materialIndex: 0 }]) {
+        if (grp.materialIndex !== mi) continue;
+        for (let i = grp.start; i < grp.start + grp.count; i++) tri.push(index ? index[i] : i);
+      }
+      if (!tri.length) return;
+      const remap = new Map(); const order = [];
+      const newIndex = tri.map(v => { if (!remap.has(v)) { remap.set(v, order.length); order.push(v); } return remap.get(v); });
+      const ng = new THREE.BufferGeometry();
+      for (const key of ['position', 'normal', 'uv', 'skinIndex', 'skinWeight']) {
+        const a = g.attributes[key]; if (!a) continue;
+        const arr = new a.array.constructor(order.length * a.itemSize);
+        order.forEach((v, j) => { for (let c = 0; c < a.itemSize; c++) arr[j * a.itemSize + c] = a.array[v * a.itemSize + c]; });
+        ng.setAttribute(key, new THREE.BufferAttribute(arr, a.itemSize, a.normalized));
+      }
+      ng.setIndex(newIndex);
+      // morph targets restricted to this sub-mesh, only those that actually move it
+      const morphs = [], mnames = [];
+      if (g.morphAttributes.position) {
+        for (const ti of keepIdx) {
+          const ma = g.morphAttributes.position[ti];
+          const arr = new Float32Array(order.length * 3); let maxd = 0;
+          const rel = g.morphTargetsRelative;
+          order.forEach((v, j) => { for (let c = 0; c < 3; c++) {
+            const d = rel ? ma.array[v*3+c] : ma.array[v*3+c] - g.attributes.position.array[v*3+c];
+            arr[j*3+c] = d; maxd = Math.max(maxd, Math.abs(d)); } });
+          if (maxd > 1e-4) { morphs.push(new THREE.BufferAttribute(arr, 3)); mnames.push(names[ti]); }
+        }
+      }
+      if (morphs.length) { ng.morphAttributes.position = morphs; ng.morphTargetsRelative = true; }
+      const merged = mergeVertices(ng, 1e-4);
+      const mat = new THREE.MeshStandardMaterial({ name: m.name, roughness: 0.7, transparent: m.transparent, alphaTest: m.transparent ? 0.5 : 0, side: m.transparent ? THREE.DoubleSide : THREE.FrontSide });
+      const sm = new THREE.SkinnedMesh(merged, mat);
+      sm.name = m.name;
+      if (morphs.length) { sm.updateMorphTargets(); sm.morphTargetDictionary = Object.fromEntries(mnames.map((n, i) => [n, i])); sm.morphTargetInfluences = mnames.map(() => 0); }
+      sm.bind(mesh.skeleton, mesh.bindMatrix);
+      mesh.parent.add(sm);
+      log.push(`${m.name}: ${merged.attributes.position.count} verts, ${newIndex.length/3} tris, ${morphs.length} morphs`);
+    });
+    mesh.parent.remove(mesh);
+  }
+
+  const glb = await new GLTFExporter().parseAsync(obj, { binary: true, onlyVisible: false });
+  const name = file.name.replace(/_facial\.fbx$/i, '').replace(/\.fbx$/i, '');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' })); a.download = name + '.glb'; a.click();
+  out.textContent = log.join('\n') + '\n\nSaved ' + name + '.glb (' + Math.round(glb.byteLength / 1024) + ' KB)';
+});
+</script></body></html>

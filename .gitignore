@@ -1,0 +1,6 @@
+# lightmap baker build output and scratch
+tools/bake/lmbake
+tools/bake/lmbake.exe
+tools/bake/work/
+__pycache__/
+.DS_Store

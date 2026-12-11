@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>ED Nurse VR Simulator</title>
+  <meta name="claude:search" content="A WebXR virtual reality emergency department cubicle for nurse training, built to run in the Meta Quest browser or as a desktop preview. Learners assess a seated virtual patient, read a live bedside monitor, give treatments and escalate, then review a scored debrief. Includes asthma, sepsis, chest pain and anaphylaxis scenarios.">
+  <meta name="description" content="WebXR emergency department simulation for nurse education. Runs in the Meta Quest Browser." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='12' fill='%23005eb8'/><path d='M26 14h12v12h12v12H38v12H26V38H14V26h12z' fill='white'/></svg>" />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; font-family: "Segoe UI", Roboto, Arial, sans-serif; color: #eef3f8; }
+    #app canvas { display: block; touch-action: none; }
+    #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(11,15,20,0.55), rgba(11,15,20,0.92)); z-index: 10; transition: opacity .4s; }
+    #overlay.hidden, body.in-xr #overlay { opacity: 0; pointer-events: none; }
+    .card { max-width: 640px; margin: 24px; padding: 36px 40px; background: rgba(18,28,39,0.92); border: 1px solid #2b3b4c; border-radius: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+    h1 { margin: 0 0 6px; font-size: 34px; }
+    .sub { color: #9fb0c2; margin: 0 0 22px; font-size: 17px; line-height: 1.45; }
+    ul { margin: 0 0 24px; padding-left: 20px; color: #c9d5e2; line-height: 1.6; font-size: 15px; }
+    .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+    #enter { position: relative; min-width: 220px; height: 56px; }
+    #enter #vr-button { position: static !important; transform: none !important; left: auto !important; bottom: auto !important; width: 220px !important; height: 56px; font-size: 17px !important; font-weight: 700; border-radius: 12px !important; background: #2f9be8 !important; border: none !important; opacity: 1 !important; color: #fff !important; }
+    button.secondary { height: 56px; padding: 0 22px; font-size: 16px; font-weight: 600; color: #eef3f8; background: transparent; border: 2px solid #2f9be8; border-radius: 12px; cursor: pointer; }
+    .note { margin-top: 18px; font-size: 13px; color: #7f91a5; line-height: 1.5; }
+    .langs { float: right; display: flex; gap: 6px; }
+    .langs button { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #2b3b4c; background: transparent; color: #9fb0c2; font-weight: 700; cursor: pointer; }
+    .langs button.on { background: #2f9be8; color: #fff; border-color: #2f9be8; }
+    .links { margin-top: 14px; font-size: 14px; } .links a { color: #5cc8ff; }
+    .badge { display: inline-block; background: #005eb8; color: #fff; font-weight: 700; font-size: 12px; padding: 4px 10px; border-radius: 99px; margin-bottom: 14px; letter-spacing: .04em; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="overlay">
+    <div class="card">
+      <div class="langs"><button data-lang="en">EN</button><button data-lang="it">IT</button></div>
+      <span class="badge" data-i18n="landing.badge">WEBXR · META QUEST</span>
+      <h1 data-i18n="landing.title">ED Nurse VR Simulator</h1>
+      <p class="sub" data-i18n="landing.sub">A virtual Majors cubicle with a seated, deteriorating patient. Assess A to E, treat, escalate with SBAR, then review an objective debrief.</p>
+      <ul>
+        <li data-i18n="landing.li1">4 scenarios: acute severe asthma, sepsis, STEMI chest pain, anaphylaxis</li>
+        <li data-i18n="landing.li2">Live bedside monitor, NEWS2, 12-lead ECG, medicine safety checks</li>
+        <li data-i18n="landing.li3">Controllers or hand tracking: point and pull the trigger (or pinch) to select</li>
+      </ul>
+      <div class="row">
+        <div id="enter"></div>
+        <button class="secondary" id="desktop" data-i18n="landing.desktop">Desktop preview</button>
+      </div>
+      <p class="note" data-i18n="landing.note">On a Quest headset, open this page in the Meta Quest Browser and press <b>Enter VR</b>. Headphones recommended. For education and simulation only; follow local clinical policy.</p>
+      <p class="links"><a href="dashboard.html" data-i18n="landing.dashboard">Instructor dashboard</a></p>
+    </div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
