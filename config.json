@@ -3,6 +3,7 @@
   "cohort": "",
   "resultsEndpoint": "",
   "resultsKey": "",
+  "aiRelay": "",
   "defaultLang": "",
   "requireLearnerId": false,
   "coach": true,

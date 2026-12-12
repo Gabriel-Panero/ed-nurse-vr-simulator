@@ -1,6 +1,7 @@
 // Unified input: Quest Touch controllers, hand tracking (pinch), and desktop
 // mouse/keyboard for preview. Rays hit UI panels; the left thumbstick moves,
-// the right thumbstick snap-turns; grip / B / Y brings the panel to the user.
+// the right thumbstick snap-turns; B / Y (or grip away from the patient) brings the
+// panel to the user; grip on the patient examines by touch; hold A / X to talk.
 import * as THREE from 'three';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
@@ -11,6 +12,10 @@ export class Input {
   constructor(renderer, camera, rig, scene, dom) {
     this.renderer = renderer; this.camera = camera; this.rig = rig; this.scene = scene; this.dom = dom;
     this.targets = []; this.ray = new THREE.Raycaster(); this.onSummon = null; this.onRecenter = null;
+    this.onSqueeze = null;      // (pointer, down) => true if the grip was used on the patient
+    this.onTalk = null;         // (down) push-to-talk
+    this.onDesktopDown = null;  // (event) => true if the click was used on the patient
+    this.onDesktopUp = null;
     this.mouse = new THREE.Vector2(-10, -10); this.yaw = rig.rotation.y; this.pitch = -0.12; this.keys = {};
     this.pointers = [];
     this._desktop();
@@ -28,11 +33,17 @@ export class Input {
     el.addEventListener('pointerdown', (e) => {
       const hit = this._castDesktop();
       if (hit) { hit.panel.click(hit.uv); return; }
+      if (this.onDesktopDown && this.onDesktopDown(e)) { this.palpating = true; el.setPointerCapture(e.pointerId); return; }
       drag = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId);
     });
-    el.addEventListener('pointerup', () => { drag = null; });
-    window.addEventListener('keydown', (e) => { this.keys[e.code] = true; if (e.code === 'Space') { e.preventDefault(); this.onSummon && this.onSummon(); } });
-    window.addEventListener('keyup', (e) => { this.keys[e.code] = false; });
+    el.addEventListener('pointerup', () => { drag = null; if (this.palpating) { this.palpating = false; this.onDesktopUp && this.onDesktopUp(); } });
+    window.addEventListener('keydown', (e) => {
+      if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (e.code === 'KeyT' && !this.keys.KeyT && !e.repeat) this.onTalk && this.onTalk(true);
+      this.keys[e.code] = true;
+      if (e.code === 'Space') { e.preventDefault(); this.onSummon && this.onSummon(); }
+    });
+    window.addEventListener('keyup', (e) => { if (e.code === 'KeyT' && this.keys.KeyT) this.onTalk && this.onTalk(false); this.keys[e.code] = false; });
   }
   _castDesktop() {
     this.ray.setFromCamera(this.mouse, this.camera);
@@ -59,10 +70,12 @@ export class Input {
       ctrl.addEventListener('connected', (e) => { p.source = e.data; line.visible = e.data.targetRayMode !== 'gaze'; });
       ctrl.addEventListener('disconnected', () => { p.source = null; });
       ctrl.addEventListener('selectstart', () => { if (p.hit) p.hit.panel.click(p.hit.uv); this.active = p; });
-      ctrl.addEventListener('squeezestart', () => this.onSummon && this.onSummon());
+      ctrl.addEventListener('squeezestart', () => { if (this.onSqueeze && this.onSqueeze(p, true)) { p.squeezeUsed = true; return; } this.onSummon && this.onSummon(); });
+      ctrl.addEventListener('squeezeend', () => { if (p.squeezeUsed) { p.squeezeUsed = false; this.onSqueeze && this.onSqueeze(p, false); } });
       this.rig.add(ctrl);
       const grip = xr.getControllerGrip(i); grip.add(cmf.createControllerModel(grip)); this.rig.add(grip);
       const hand = xr.getHand(i); hand.add(hmf.createHandModel(hand, 'mesh')); this.rig.add(hand);
+      p.grip = grip; p.hand = hand;
       this.pointers.push(p);
     }
   }
@@ -107,8 +120,21 @@ export class Input {
       // B / Y buttons (index 5) summon the panel
       const b = gp.buttons[5] && gp.buttons[5].pressed;
       if (b && !p.bWas) this.onSummon && this.onSummon(); p.bWas = b;
+      // A / X buttons (index 4): hold to talk to the patient
+      const a = gp.buttons[4] && gp.buttons[4].pressed;
+      if (a !== !!p.aWas) this.onTalk && this.onTalk(a); p.aWas = a;
     }
     this._hover(anyHit ? anyHit.panel : null, anyHit);
+  }
+
+  // Vibrate a controller (Quest Touch). intensity 0..1, ms duration.
+  pulse(p, intensity, ms) {
+    const gp = p && p.source && p.source.gamepad; if (!gp) return false;
+    const h = gp.hapticActuators && gp.hapticActuators[0];
+    if (h && h.pulse) { h.pulse(Math.min(1, intensity), ms); return true; }
+    const v = gp.vibrationActuator;
+    if (v && v.playEffect) { v.playEffect('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, intensity), weakMagnitude: Math.min(1, intensity) * 0.6 }).catch(() => {}); return true; }
+    return false;
   }
 
   _hover(panel, hit) {

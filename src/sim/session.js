@@ -64,7 +64,8 @@ export class Session {
     return { ok: true };
   }
 
-  perform(id) {
+  perform(id, opts = {}) {
+    if (opts.voice) return this._voiceAct(id);
     const chk = this.canDo(id);
     if (!chk.ok) { if (chk.why && !chk.busy) this.event(t('blocked', { label: aLabel(ACTION[id]), why: chk.why.toLowerCase() }), 'info'); return false; }
     const a = ACTION[id];
@@ -74,6 +75,36 @@ export class Session {
     if (a.tab === 'meds' || id === 'fluids') this._medChecks(id);
     this.hooks.onAction && this.hooks.onAction(id, 'start', a.dur / (this.opts.speed || 1));
     return true;
+  }
+
+  // Something the nurse said to the AI patient that counts as this action (introducing
+  // themselves, asking about allergies...). Recorded and credited without the scripted
+  // question/answer and without making the nurse wait.
+  _voiceAct(id) {
+    const a = ACTION[id]; if (!a || this.ended) return false;
+    if (this.actions.some((x) => x.id === id && x.voice)) return false;
+    this.actions.push({ id, t: this.t, voice: true });
+    if (a.tab === 'ask') { this.flags.asked[id] = this.t; if (id === 'q_allergy') this.flags.allergyKnown = true; }
+    if (id === 'introduce') this.flags.introduced = this.t;
+    this.hooks.onAction && this.hooks.onAction(id, 'voice', 0);
+    return true;
+  }
+
+  // Findings from examining the patient by hand (pulse, skin, capillary refill, chest).
+  // Pulse + capillary refill + skin together count as the C of ABCDE.
+  palpation(kind, text) {
+    if (this.ended) return;
+    const P = (this.flags.palp ||= {});
+    const first = P[kind] == null;
+    P[kind] = this.t;
+    this._push('finding', text);
+    if (first) this.actions.push({ id: 'palp_' + kind, t: this.t, hands: true });
+    const pulse = P.radial != null || P.carotid != null;
+    if (pulse && P.crt != null && P.skin != null && this.flags.abcde.circulation == null && !this.busy) {
+      this.flags.abcde.circulation = this.t;
+      this.actions.push({ id: 'circulation', t: this.t, hands: true });
+      this.event(t('s.palpC'), 'info');
+    }
   }
 
   _answer(key) { let ans = this.sc.answers[key]; ans = tx(ans, this); return this.fill(ans); }
@@ -253,7 +284,8 @@ export class Session {
       items: D.items.map((i) => ({ id: i.id, t: i.t == null ? null : Math.round(i.t), onTime: i.onTime, critical: !!i.critical, by: i.by })),
       avoid: D.avoid.filter((a) => a.hit).map((a) => a.id),
       safety: D.safety.map((s) => ({ t: Math.round(s.t), text: s.text })),
-      actions: this.actions.map((a) => [a.id, Math.round(a.t)]),
+      actions: this.actions.map((a) => (a.voice ? [a.id, Math.round(a.t), 'voice'] : a.hands ? [a.id, Math.round(a.t), 'hands'] : [a.id, Math.round(a.t)])),
+      dialogue: this.log.filter((e) => e.type === 'nurse' || e.type === 'patient').slice(-120).map((e) => [Math.round(e.t), e.type === 'nurse' ? 'N' : 'P', String(e.text).slice(0, 400)]),
       ...extra,
     };
   }

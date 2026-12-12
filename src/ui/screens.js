@@ -42,11 +42,12 @@ function menu(ui, app) {
     ui.hit('sc_' + sc.id, x, y, w, h, () => app.act.selectScenario(sc.id));
   });
   const y = 700, s = app.settings;
-  ui.button('lang', 40, y, 220, 70, t('menu.lang'), () => app.act.toggleLang(), { sub: t('menu.langSub'), size: 21 });
-  ui.button('coach', 272, y, 230, 70, t('menu.coach', { v: s.coach ? t('on') : t('off') }), () => app.act.toggle('coach'), { sub: t('menu.coachSub'), size: 21 });
-  ui.button('speed', 514, y, 180, 70, t('menu.speed', { v: s.speed }), () => app.act.toggle('speed'), { sub: t('menu.speedSub'), size: 21 });
-  ui.button('voice', 706, y, 220, 70, t('menu.voice', { v: s.voice ? t('on') : t('off') }), () => app.act.toggle('voice'), { sub: app.speechAvailable ? t('menu.voiceSub') : t('menu.voiceSubNone'), size: 21 });
-  ui.wrap(app.xr ? t('menu.helpXR') : t('menu.helpDesk'), 944, y + 22, 310, { size: 16, color: C.dim, maxLines: 4 });
+  ui.button('lang', 40, y, 196, 70, t('menu.lang'), () => app.act.toggleLang(), { sub: t('menu.langSub'), size: 20 });
+  ui.button('coach', 246, y, 206, 70, t('menu.coach', { v: s.coach ? t('on') : t('off') }), () => app.act.toggle('coach'), { sub: t('menu.coachSub'), size: 20 });
+  ui.button('speed', 462, y, 160, 70, t('menu.speed', { v: s.speed }), () => app.act.toggle('speed'), { sub: t('menu.speedSub'), size: 20 });
+  ui.button('voice', 632, y, 206, 70, t('menu.voice', { v: s.voice ? t('on') : t('off') }), () => app.act.toggle('voice'), { sub: app.config.aiRelay ? 'AI' : app.speechAvailable ? t('menu.voiceSub') : t('menu.voiceSubNone'), size: 20 });
+  ui.button('screen', 848, y, 170, 70, t('menu.screen', { v: s.screen || 'L' }), () => app.act.toggle('screen'), { sub: t('menu.screenSub'), size: 20 });
+  ui.wrap(app.xr ? t('menu.helpXR') : t('menu.helpDesk'), 1030, y + 18, 232, { size: 15, color: C.dim, maxLines: 4 });
 }
 
 // ---------------------------------------------------------------- briefing
@@ -75,8 +76,14 @@ function running(ui, app) {
   const S = app.session, sc = S.sc, p = sc.patient;
   ui.rect(16, 14, ui.w - 32, 70, { fill: C.card, r: 14 });
   ui.text(`${S.pname()}, ${p.age} ${tx(p.sex)[0]}`, 36, 58, { size: 27, weight: 'bold', maxW: 300 });
-  ui.text(tx(sc.title), 340, 58, { size: 20, color: C.dim, maxW: 330 });
-  ui.text(`⏱ ${fmt(S.t)}`, 760, 60, { size: 34, weight: 'bold', align: 'center', color: S.running ? C.text : C.warn });
+  const ai = !!app.config.aiRelay;
+  ui.text(tx(sc.title), 340, 58, { size: 20, color: C.dim, maxW: ai ? 170 : 330 });
+  if (ai) {
+    const st = app.aiState || 'off';
+    const label = st === 'listening' ? `● ${t('ai.send')}` : st === 'connecting' ? '…' : st === 'thinking' ? '…' : st === 'speaking' ? `🔊 ${t('ai.talk')}` : `🎤 ${t('ai.talk')}`;
+    ui.button('talk', 520, 22, 168, 54, label, () => app.act.talk(), { tone: st === 'listening' ? 'danger' : 'primary', align: 'center', size: 21 });
+  }
+  ui.text(`⏱ ${fmt(S.t)}`, ai ? 772 : 760, 60, { size: 34, weight: 'bold', align: 'center', color: S.running ? C.text : C.warn });
   ui.button('pause', 860, 22, 170, 54, S.running ? t('run.pause') : t('run.resume'), () => app.act.pause(), { tone: 'ghost', align: 'center', size: 21 });
   ui.button('end', 1042, 22, 206, 54, t('run.end'), () => app.act.confirmEnd(), { tone: 'danger', align: 'center', size: 19 });
 
@@ -196,8 +203,8 @@ function medModal(ui, app, m, x, y, w, h) {
 }
 
 function keypadModal(ui, app, m, x, y, w, h) {
-  ui.text(t('key.title'), x + 40, y + 70, { size: 32, weight: 'bold' });
-  ui.text(t('key.sub'), x + 40, y + 106, { size: 19, color: C.dim, maxW: w - 80 });
+  ui.text(m.purpose === 'ai' ? t('ai.code') : t('key.title'), x + 40, y + 70, { size: 32, weight: 'bold' });
+  ui.text(m.purpose === 'ai' ? (app.aiInfo === 'code' ? t('ai.badCode') : ' ') : t('key.sub'), x + 40, y + 106, { size: 19, color: m.purpose === 'ai' ? C.warn : C.dim, maxW: w - 80 });
   ui.rect(x + 40, y + 126, w - 80, 70, { fill: '#0b1118', stroke: C.accent, r: 12 });
   ui.text(m.value + (Math.floor(Date.now() / 500) % 2 ? '▏' : ' '), x + 64, y + 174, { size: 40, weight: 'bold' });
   const keys = '1234567890QWERTYUIOPASDFGHJKLZXCVBNM-'.split('');

@@ -2,7 +2,7 @@
 // scenario settings (config.json generator) and data sources (Google Sheet, this
 // device, file import, demo data). Plain DOM + SVG, no dependencies.
 import { SCENARIOS, SCENARIO } from '../sim/scenarios.js';
-import { aLabel } from '../sim/actions.js';
+import { aLabel, ACTION } from '../sim/actions.js';
 import { setLang, getLang, t as T, tx } from '../i18n/i18n.js';
 
 // ---------------------------------------------------------------- strings
@@ -24,11 +24,13 @@ const STR = {
     it: { action: 'Expected action', domain: 'Domain', target: 'Target', ontime: 'On time', late: 'Late', missed: 'Missed', median: 'Median time', n: 'n', unsafe: 'Unsafe actions', unsafeD: 'Share of attempts in which each harmful action was given.', none: 'None recorded.', critical: 'critical', legend: 'Each bar splits the attempts that included the action.' },
     l: { learner: 'Learner', cohort: 'Cohort', attempts: 'Attempts', last: 'Last activity', mean: 'Mean', crit: 'Critical missed', best: 'Best' },
     a: { date: 'Date', learner: 'Learner', scenario: 'Scenario', score: 'Score', outcome: 'Patient status', duration: 'Time', critMiss: 'Critical missed', lang: 'Lang', device: 'Device', anon: '(no ID)' },
-    d: { close: 'Close', domains: 'Domains', timeline: 'Expected actions', done: 'Done at', notDone: 'Not done', unsafe: 'Unsafe actions given', safety: 'Safety events', log: 'Action log', meta: (r) => `${r.learner || '—'} · ${r.cohort || '—'} · ${r.device || ''}`, news: 'NEWS2', end: 'Ended' },
+    d: { close: 'Close', domains: 'Domains', timeline: 'Expected actions', done: 'Done at', notDone: 'Not done', unsafe: 'Unsafe actions given', safety: 'Safety events', log: 'Action log', meta: (r) => `${r.learner || '—'} · ${r.cohort || '—'} · ${r.device || ''}`, news: 'NEWS2', end: 'Ended', convo: 'Conversation with the patient', nurse: 'Nurse', patient: 'Patient', byVoice: 'said aloud', byHands: 'by hand' },
+    palp: { palp_radial: 'Felt the radial pulse', palp_carotid: 'Felt the carotid pulse', palp_skin: 'Felt the skin (temperature, sweat)', palp_crt: 'Checked capillary refill', palp_chest: 'Felt chest movement' },
     s: {
       intro: 'These settings are read by every headset from config.json next to index.html. Edit here, then download the file and replace config.json on your web server.',
       general: 'General', institution: 'Institution', cohort: 'Cohort label', cohortH: 'Saved with each result, e.g. "Band 5 preceptorship · Mar 2027".',
       endpoint: 'Results endpoint', endpointH: 'Google Apps Script web app URL (see tools/google-apps-script.gs). Leave empty to keep results on the headset only.',
+      relay: 'Talking patient relay', relayH: 'Cloudflare Worker URL from tools/ai-relay (holds your OpenAI key). Leave empty to turn the talking patient off.',
       key: 'Results key', keyH: 'Shared key checked by the script. Not strong authentication.',
       defLang: 'Default language', auto: 'Headset language', reqId: 'Require learner ID before starting', coach: 'Coach hints on by default', speed: 'Simulation speed', voice: 'Patient voice on by default',
       scen: 'Scenarios', enabled: 'Enabled', minutes: 'Time limit (min)', deadline: 'Target time (m:ss)', reset: 'Default',
@@ -66,11 +68,13 @@ const STR = {
     it: { action: 'Azione attesa', domain: 'Area', target: 'Obiettivo', ontime: 'In tempo', late: 'In ritardo', missed: 'Mancata', median: 'Tempo mediano', n: 'n', unsafe: 'Azioni non sicure', unsafeD: 'Quota di tentativi in cui è stata eseguita ciascuna azione dannosa.', none: 'Nessuna registrata.', critical: 'critica', legend: 'Ogni barra suddivide i tentativi che includevano l\'azione.' },
     l: { learner: 'Discente', cohort: 'Gruppo', attempts: 'Tentativi', last: 'Ultima attività', mean: 'Media', crit: 'Critiche mancate', best: 'Migliore' },
     a: { date: 'Data', learner: 'Discente', scenario: 'Scenario', score: 'Punteggio', outcome: 'Stato paziente', duration: 'Durata', critMiss: 'Critiche mancate', lang: 'Lingua', device: 'Dispositivo', anon: '(senza ID)' },
-    d: { close: 'Chiudi', domains: 'Aree', timeline: 'Azioni attese', done: 'Eseguita a', notDone: 'Non eseguita', unsafe: 'Azioni non sicure', safety: 'Eventi di sicurezza', log: 'Registro azioni', meta: (r) => `${r.learner || '—'} · ${r.cohort || '—'} · ${r.device || ''}`, news: 'NEWS2', end: 'Termine' },
+    d: { close: 'Chiudi', domains: 'Aree', timeline: 'Azioni attese', done: 'Eseguita a', notDone: 'Non eseguita', unsafe: 'Azioni non sicure', safety: 'Eventi di sicurezza', log: 'Registro azioni', meta: (r) => `${r.learner || '—'} · ${r.cohort || '—'} · ${r.device || ''}`, news: 'NEWS2', end: 'Termine', convo: 'Conversazione con il paziente', nurse: 'Infermiere', patient: 'Paziente', byVoice: 'a voce', byHands: 'con le mani' },
+    palp: { palp_radial: 'Polso radiale palpato', palp_carotid: 'Polso carotideo palpato', palp_skin: 'Cute palpata (temperatura, sudore)', palp_crt: 'Refill capillare verificato', palp_chest: 'Espansione toracica palpata' },
     s: {
       intro: 'Ogni visore legge queste impostazioni dal file config.json accanto a index.html. Modificale qui, scarica il file e sostituisci config.json sul server web.',
       general: 'Generali', institution: 'Struttura', cohort: 'Etichetta del gruppo', cohortH: 'Salvata con ogni risultato, es. "Neoassunti PS · mar 2027".',
       endpoint: 'Indirizzo per i risultati', endpointH: 'URL della web app Google Apps Script (vedi tools/google-apps-script.gs). Lascia vuoto per tenere i risultati solo sul visore.',
+      relay: 'Relay del paziente parlante', relayH: 'URL del Cloudflare Worker di tools/ai-relay (contiene la chiave OpenAI). Lascia vuoto per disattivare il paziente parlante.',
       key: 'Chiave risultati', keyH: 'Chiave condivisa verificata dallo script. Non è un\'autenticazione forte.',
       defLang: 'Lingua predefinita', auto: 'Lingua del visore', reqId: 'Richiedi l\'ID del discente prima di iniziare', coach: 'Suggerimenti attivi di default', speed: 'Velocità della simulazione', voice: 'Voce del paziente attiva di default',
       scen: 'Scenari', enabled: 'Attivo', minutes: 'Tempo massimo (min)', deadline: 'Tempo obiettivo (m:ss)', reset: 'Predefinito',
@@ -447,7 +451,7 @@ function openAttempt(r) {
   const status = (rec) => (rec.t == null ? ['var(--critical)', '✕', D.notDone] : rec.onTime ? ['var(--good)', '✓', I.ontime] : ['var(--warning)', '◷', I.late]);
   const doms = Object.entries(r.domains).map(([k, v]) => ({ label: T(`dom.${k}`), value: v }));
   const avoidL = (r.avoid || []).map((id) => tx(sc?.avoid?.find((a) => a.id === id)?.label) || id);
-  dr.replaceChildren(
+  dr.replaceChildren(...[
     h('div', { style: { display: 'flex', alignItems: 'start', gap: '12px' } }, h('div', { style: { flex: 1 } }, h('h3', {}, scTitle(r.scenario)), h('div', { class: 'muted' }, `${dateFmt(r.startedAt)} · ${D.meta(r)}`)), h('button', { class: 'btn', onclick: close }, D.close)),
     h('div', { style: { display: 'flex', gap: '24px', margin: '16px 0 4px', flexWrap: 'wrap' } },
       h('div', {}, h('div', { class: 'muted' }, L().a.score), h('div', { style: { fontSize: '34px', fontWeight: 600 } }, `${r.score}%`)),
@@ -460,15 +464,20 @@ function openAttempt(r) {
       items.map(({ e, rec }) => { const [c, ic, txt] = status(rec); return [h('span', {}, tx(e.label), e.critical ? h('span', { class: 'crit' }, I.critical) : null), fmtTarget(rec.by ?? e.by), rec.t == null ? '—' : fmtSec(rec.t), h('span', { class: 'pill' }, h('span', { class: 'dot', style: { background: c } }), `${ic} ${txt}`)]; })),
     h('h4', {}, D.unsafe), avoidL.length ? h('ul', {}, avoidL.map((x) => h('li', {}, x))) : h('p', { class: 'muted' }, I.none),
     h('h4', {}, D.safety), (r.safety || []).length ? h('ul', {}, r.safety.map((x) => h('li', {}, `${fmtSec(x.t)} · ${x.text}`))) : h('p', { class: 'muted' }, I.none),
+    (r.dialogue || []).length ? h('div', {}, h('h4', {}, `${D.convo} (${r.dialogue.length})`),
+      h('div', { style: { display: 'grid', gap: '6px' } }, r.dialogue.map(([tt, who, text]) => h('div', { style: { display: 'flex', gap: '10px', alignItems: 'baseline' } },
+        h('span', { class: 'muted', style: { fontVariantNumeric: 'tabular-nums', minWidth: '42px' } }, fmtSec(tt)),
+        h('span', { class: 'pill', style: { minWidth: '74px', justifyContent: 'center' } }, who === 'N' ? D.nurse : D.patient),
+        h('span', { style: who === 'N' ? {} : { color: 'var(--accent-ink)' } }, text))))) : null,
     (r.actions || []).length ? h('details', {}, h('summary', { style: { cursor: 'pointer', marginTop: '18px', fontWeight: 600 } }, `${D.log} (${r.actions.length})`),
-      simpleTable([{ label: 't', num: true }, { label: '' }], r.actions.map(([id, tt]) => [fmtSec(tt), safeLabel(id)]))) : null,
-  );
+      simpleTable([{ label: 't', num: true }, { label: '' }], r.actions.map(([id, tt, via]) => [fmtSec(tt), `${safeLabel(id)}${via === 'voice' ? ` (${D.byVoice})` : via === 'hands' ? ` (${D.byHands})` : ''}`]))) : null,
+  ].filter(Boolean));
   dr.classList.add('open'); scrim.classList.add('open'); dr.setAttribute('aria-hidden', 'false'); dr.scrollTop = 0;
 }
-const safeLabel = (id) => { try { return aLabel(id) || id; } catch (e) { return id; } };
+const safeLabel = (id) => { if (L().palp[id]) return L().palp[id]; try { return (ACTION[id] && aLabel(ACTION[id])) || id; } catch (e) { return id; } };
 
 // ---------------------------------------------------------------- settings / config.json
-const DEFAULT_CONFIG = { institution: '', cohort: '', resultsEndpoint: '', resultsKey: '', defaultLang: '', requireLearnerId: false, coach: true, speed: 1, voice: true, scenarios: {} };
+const DEFAULT_CONFIG = { institution: '', cohort: '', resultsEndpoint: '', resultsKey: '', aiRelay: '', defaultLang: '', requireLearnerId: false, coach: true, speed: 1, voice: true, scenarios: {} };
 async function loadServerConfig(report) {
   try { const r = await fetch('config.json', { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); S.config = { ...DEFAULT_CONFIG, ...(await r.json()) }; report && report(L().s.loaded, 'ok'); }
   catch (e) { S.config = S.config || JSON.parse(JSON.stringify(DEFAULT_CONFIG)); report && report(L().s.loadFail, 'err'); }
@@ -500,6 +509,7 @@ function viewSettings() {
     h('label', {}, Sx.cohort), text('cohort'), h('div', { class: 'hint' }, Sx.cohortH),
     h('label', {}, Sx.endpoint), text('resultsEndpoint', 'url', 'https://script.google.com/macros/s/…/exec'), h('div', { class: 'hint' }, Sx.endpointH),
     h('label', {}, Sx.key), text('resultsKey', 'text'), h('div', { class: 'hint' }, Sx.keyH),
+    h('label', {}, Sx.relay), text('aiRelay', 'url', 'https://ed-sim-relay.<you>.workers.dev'), h('div', { class: 'hint' }, Sx.relayH),
     h('label', {}, Sx.defLang), h('select', { onchange: (e) => { c.defaultLang = e.target.value; refresh(); } }, [['', Sx.auto], ['en', 'English (UK)'], ['it', 'Italiano']].map(([v, l]) => h('option', { value: v, selected: (c.defaultLang || '') === v }, l))),
     h('label', {}, Sx.reqId), check('requireLearnerId'),
     h('label', {}, Sx.coach), check('coach'),
@@ -630,6 +640,24 @@ function parseCSVRecords(text) {
 }
 
 // ---------------------------------------------------------------- demo cohort
+const DEMO_TALK = {
+  asthma: {
+    en: [[35, 'N', "Hi, I'm Alex, one of the nurses. How are you feeling?"], [38, 'P', "Can't... get my... breath..."], [52, 'N', 'Any allergies to medicines?'], [55, 'P', 'Aspirin... makes it... worse.'], [140, 'N', "I'm going to give you a nebuliser to open your airways."], [144, 'P', 'Okay... thank you...']],
+    it: [[30, 'N', "Buongiorno, sono Giulia, l'infermiera. Come si sente?"], [34, 'P', 'Non... respiro...'], [50, 'N', 'Ha allergie a farmaci?'], [53, 'P', "L'aspirina... mi peggiora..."]],
+  },
+  sepsis: {
+    en: [[40, 'N', "Hello, my name's Sam, I'm one of the nurses. Do you know where you are?"], [44, 'P', "Is this... the hospital? Where's my daughter?"], [70, 'N', 'Are you allergic to anything?'], [73, 'P', 'Penicillin. I came out in a rash all over.']],
+    it: [[42, 'N', "Buongiorno, mi chiamo Marco, sono l'infermiere. Sa dove si trova?"], [46, 'P', "È l'ospedale? Dov'è mia figlia?"], [80, 'N', 'È allergico a qualcosa?'], [83, 'P', 'Alla penicillina. Mi erano venute macchie dappertutto.']],
+  },
+  stemi: {
+    en: [[25, 'N', "I'm Priya, the nurse looking after you. Where's the pain?"], [28, 'P', "Right in the middle. It's going into my arm and my jaw."], [60, 'N', 'Out of ten, how bad is it?'], [62, 'P', 'Nine. Is it a heart attack?']],
+    it: [[25, 'N', "Sono Luca, l'infermiere. Dove sente il dolore?"], [28, 'P', 'Qui in mezzo, va al braccio e alla mandibola.'], [60, 'N', 'Da uno a dieci quanto è forte?'], [62, 'P', 'Nove. È un infarto?']],
+  },
+  anaphylaxis: {
+    en: [[20, 'N', "Hi, I'm Jo, one of the nurses. What happened?"], [23, 'P', 'Curry... peanuts... my throat is tight...'], [40, 'N', "I'm going to give you an injection of adrenaline in your thigh."], [43, 'P', "Please... don't leave me..."]],
+    it: [[20, 'N', "Ciao, sono Anna, l'infermiera. Cosa è successo?"], [23, 'P', 'Il curry... arachidi... la gola si chiude...'], [40, 'N', "Le faccio un'iniezione di adrenalina nella coscia."], [43, 'P', 'Non mi lasci... sola...']],
+  },
+};
 function demoCohort() {
   let seed = 20261211;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -656,7 +684,9 @@ function demoCohort() {
       const avoid = (sc.avoid || []).filter(() => rnd() < (1 - skill) * 0.25).map((a) => a.id);
       const score = Math.max(0, Math.round((got / max) * 100 - avoid.length * 8));
       const outcome = score >= 78 ? 'improving' : score >= 60 ? 'unchanged' : score >= 40 ? 'deteriorating' : 'peri';
-      out.push({ v: 1, demo: true, id: `demo-${L0}-${k}`, startedAt: new Date(when).toISOString(), scenario: sc.id, variant: Math.floor(rnd() * 2), lang: L0 < 10 ? 'en' : 'it',
+      const lang0 = L0 < 10 ? 'en' : 'it';
+      const dialogue = rnd() < 0.6 ? (DEMO_TALK[sc.id] || {})[lang0] || [] : [];
+      out.push({ v: 1, demo: true, dialogue, id: `demo-${L0}-${k}`, startedAt: new Date(when).toISOString(), scenario: sc.id, variant: Math.floor(rnd() * 2), lang: lang0,
         durationSec: Math.round(sc.minutes * 60 * (0.7 + rnd() * 0.3)), score, domains: Object.fromEntries(Object.entries(dom).map(([d, [g, m]]) => [d, Math.round((g / m) * 100)])), outcome, endReason: 'time',
         newsStart: 7 + Math.floor(rnd() * 3), newsEnd: outcome === 'improving' ? 3 + Math.floor(rnd() * 2) : outcome === 'peri' ? 11 : 6, coach: rnd() < 0.5, speed: 1,
         items, avoid, safety: [], actions: [], learner, cohort, institution: 'Demo hospital', device: 'Quest 2', quality: 'low' });

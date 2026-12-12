@@ -127,6 +127,18 @@ export class Patient {
     this._findLandmarks();
     this.headLocal = { mouth: this.b.Head.worldToLocal(this.lm.mouth.clone()), nose: this.b.Head.worldToLocal(this.lm.nose.clone()), ear: this.b.Head.worldToLocal(this.lm.headCentre.clone().add(new THREE.Vector3(-0.08, -0.02, 0.0))) };
     this._buildDevices();
+    // touch points for hands-on examination, stored in bone space (bind pose)
+    {
+      const { nose, chin, collar } = this.lm;
+      const lat = Math.sign(this.b.L_UpperArm.getWorldPosition(new THREE.Vector3()).x - this.b.R_UpperArm.getWorldPosition(new THREE.Vector3()).x) || 1;
+      const neckMid = collar.clone().lerp(chin, 0.55).add(new THREE.Vector3(0, 0, -0.015));
+      this.palpLocal = {
+        carotidL: this.b.Neck.worldToLocal(neckMid.clone().add(new THREE.Vector3(lat * 0.038, 0, -0.005))),
+        carotidR: this.b.Neck.worldToLocal(neckMid.clone().add(new THREE.Vector3(-lat * 0.038, 0, -0.005))),
+        forehead: this.b.Head.worldToLocal(nose.clone().add(new THREE.Vector3(0, 0.068, -0.006))),
+        chest: this.b.Spine2.worldToLocal(collar.clone().add(new THREE.Vector3(0, -0.1, 0.012))),
+      };
+    }
 
     // seat the pelvis on the trolley, back against the raised backrest
     const pelvisBind = this.b.Pelvis.getWorldPosition(new THREE.Vector3());
@@ -390,6 +402,31 @@ export class Patient {
   setSigns(s) { Object.assign(this.signs, s); }
   speak(text, duration) { this.speech = { text: text.toLowerCase(), dur: Math.max(0.6, duration), t: 0 }; this.analyser = null; }
   speakAudio(analyser, duration) { this.analyser = analyser; this.speech = null; this.audioUntil = this.t + duration; }
+  // live voice (AI patient): lip-sync follows the stream until endStream()
+  speakStream(analyser) { this.analyser = analyser; this.speech = null; this.audioUntil = Infinity; }
+  endStream() { this.audioUntil = 0; }
+  // look at a point in the room for a while (e.g. the nurse's hand on the wrist)
+  lookAt(point, seconds = 2) { this.over.look = { what: 'point', p: point.clone(), until: this.t + seconds }; }
+  // skin blanching for capillary refill (amount 0..1)
+  blanch(point, amount, radius = 0.018) { const U = this.skinU; if (!U) return; if (point) U.uBlanchPos.value.copy(point); U.uBlanchAmt.value = amount; U.uBlanchR.value = radius; }
+
+  // World positions of the places a nurse examines by touch.
+  palpationPoints() {
+    if (!this.b || !this.palpLocal) return [];
+    const b = this.b, L = this.palpLocal, out = [];
+    const v = (bone, local) => bone.localToWorld(local.clone());
+    for (const side of ['L', 'R']) {
+      const hand = b[`${side}_Hand`].getWorldPosition(new THREE.Vector3()), fore = b[`${side}_Forearm`].getWorldPosition(new THREE.Vector3());
+      out.push({ id: 'radial' + side, kind: 'radial', side, pos: hand.clone().addScaledVector(fore.sub(hand).normalize(), 0.035) });
+      const f1 = b[`${side}_Finger11`], f2 = b[`${side}_Finger12`];
+      if (f1 && f2) { const a = f1.getWorldPosition(new THREE.Vector3()), c = f2.getWorldPosition(new THREE.Vector3()); out.push({ id: 'crt' + side, kind: 'crt', side, pos: c.clone().addScaledVector(c.clone().sub(a).normalize(), 0.012) }); }
+    }
+    out.push({ id: 'carotidL', kind: 'carotid', side: 'L', pos: v(b.Neck, L.carotidL) });
+    out.push({ id: 'carotidR', kind: 'carotid', side: 'R', pos: v(b.Neck, L.carotidR) });
+    out.push({ id: 'forehead', kind: 'skin', pos: v(b.Head, L.forehead) });
+    out.push({ id: 'chest', kind: 'chest', pos: v(b.Spine2, L.chest) });
+    return out;
+  }
   stopSpeaking() { this.speech = null; }
   doCough(n = 2) { this.coughQueue = n; }
   get isSpeaking() { return !!this.speech; }
@@ -612,6 +649,7 @@ export class Patient {
       if (lo.what === 'handL') b.L_Hand.getWorldPosition(target);
       else if (lo.what === 'handR') b.R_Hand.getWorldPosition(target);
       else if (lo.what === 'cuff') b.R_UpperArm.getWorldPosition(target).lerp(b.R_Forearm.getWorldPosition(_a), 0.5);
+      else if (lo.what === 'point') target.copy(lo.p);
       else if (lo.what === 'up') target.copy(b.Head.getWorldPosition(_a)).add(_b.set(0, 1, 0.4));
       else if (lo.what === 'ahead') { const cq0 = b.Spine2.getWorldQuaternion(new THREE.Quaternion()); target.copy(b.Head.getWorldPosition(_a)).add(this.fwdLocal.Spine2.clone().applyQuaternion(cq0)).add(_b.set(0, -0.15, 0)); }
     }

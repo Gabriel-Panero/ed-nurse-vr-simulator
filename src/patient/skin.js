@@ -11,11 +11,15 @@ export function createSkinUniforms() {
   return {
     uPallor: { value: 0 }, uCyan: { value: 0 }, uFlush: { value: 0 },
     uHives: { value: 0 }, uSweat: { value: 0 }, uMottle: { value: 0 },
+    // capillary refill: skin blanched under a fingertip press, refilling over time
+    uBlanchPos: { value: new THREE.Vector3(0, -10, 0) }, uBlanchR: { value: 0.018 }, uBlanchAmt: { value: 0 },
   };
 }
 
 const GLSL_COMMON = /* glsl */`
 varying float vSkinRegion;
+varying vec3 vBlWorld;
+uniform vec3 uBlanchPos; uniform float uBlanchR; uniform float uBlanchAmt;
 uniform float uPallor; uniform float uCyan; uniform float uFlush; uniform float uHives; uniform float uSweat; uniform float uMottle;
 float skHash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float skNoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -51,6 +55,9 @@ float skinMask = 0.0; float lipMask = 0.0; float sweatBead = 0.0;
   c = mix(c, c * vec3(0.86, 0.78, 0.92), uMottle * skinMask * smoothstep(0.45, 0.6, m));
   sweatBead = smoothstep(0.78, 0.92, skNoise(vMapUv * 300.0)) * uSweat;
   #endif
+  // capillary refill: pale, bloodless patch where the nurse pressed
+  float bl = uBlanchAmt * (1.0 - smoothstep(uBlanchR * 0.45, uBlanchR, distance(vBlWorld, uBlanchPos)));
+  c = mix(c, min(vec3(1.0), vec3(dot(c, vec3(0.3, 0.5, 0.2))) * vec3(1.32, 1.24, 1.18) + 0.05), clamp(bl, 0.0, 1.0) * 0.85);
   diffuseColor.rgb = c;
 }
 `;
@@ -69,15 +76,16 @@ export function applySkinShader(material, uniforms) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float skinRegion;\nvarying float vSkinRegion;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinRegion = skinRegion;');
+      .replace('#include <common>', '#include <common>\nattribute float skinRegion;\nvarying float vSkinRegion;\nvarying vec3 vBlWorld;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinRegion = skinRegion;')
+      .replace('#include <skinning_vertex>', '#include <skinning_vertex>\nvBlWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + GLSL_COMMON)
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + GLSL_COLOR)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + GLSL_ROUGH)
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + GLSL_CLEARCOAT);
   };
-  material.customProgramCacheKey = () => 'clinical-skin-v2';
+  material.customProgramCacheKey = () => 'clinical-skin-v3';
   material.needsUpdate = true;
   return material;
 }

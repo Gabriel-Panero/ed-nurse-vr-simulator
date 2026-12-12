@@ -5,6 +5,11 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
+**Version 3** adds:
+* **A patient you can talk to.** Hold A / X and speak. An AI patient answers in a realistic voice, in English or Italian, and replies according to how ill they are at that moment.
+* **Examining by touch.** Feel the radial and carotid pulse (the controller vibrates at the live heart rate), skin temperature and sweat, capillary refill and chest movement.
+* **A larger screen**, with an M / L / XL size setting.
+
 **Version 2** adds:
 * **UK English and Italian.** Each language has its own guidance: UK (BTS/SIGN, NICE, RCUK, NEWS2) and Italian Pronto Soccorso (triage codes 1–5, GINA, ESC 2023, Surviving Sepsis, ERC/EAACI).
 * **Tuning for Quest 2.**
@@ -99,7 +104,8 @@ WebXR needs a **secure context**: HTTPS, or `http://localhost`.
 
 ### Option A: host it (recommended for classes)
 Upload the whole folder to any static HTTPS host, then open the URL in the **Meta Quest Browser** and press **Enter VR**.
-* **GitHub Pages:** push the folder to a repository, then Settings → Pages → deploy from branch.
+* **GitHub Pages:** push the folder to a repository, then Settings → Pages → deploy from branch
+  (this project: https://gabriel-panero.github.io/ed-nurse-vr-simulator/).
 * **Netlify Drop** (drag and drop the folder), **Cloudflare Pages**, **Vercel**, or your university web server.
 
 ### Option B: local testing over USB
@@ -112,7 +118,7 @@ Then open `http://localhost:8080` in the Quest Browser. (Meta Quest Developer Hu
 
 ### Desktop preview
 Open the URL in Chrome or Edge and click **Desktop preview**: drag to look, WASD to move, click buttons,
-Space to reset the view. To test VR on a desktop, use Meta's *Immersive Web Emulator* browser extension.
+Space to reset the view, click-and-hold a ring on the patient to examine, hold **T** to talk. To test VR on a desktop, use Meta's *Immersive Web Emulator* browser extension.
 
 ### Quality settings
 The **Quest 2** is detected automatically and gets the `low` profile:
@@ -136,9 +142,74 @@ clinical guidance:
 
 ### Controls in VR
 * **Point + trigger** (or **pinch** with hand tracking): press buttons on the workstation screen
-* **Grip, or B / Y:** bring the panel in front of you (it starts docked on the workstation on wheels)
+* **B / Y** (or grip away from the patient): bring the panel in front of you (it starts docked on the workstation on wheels)
+* **Grip on a blue ring on the patient:** examine by touch (pulse, skin, capillary refill, chest)
+* **Hold A / X:** talk to the patient (when the talking patient is set up)
 * **Left thumbstick:** move · **Right thumbstick:** snap turn 30°
 * Walk around the trolley physically. The patient will follow you with their eyes.
+
+---
+
+## Talking to the patient (optional, needs an OpenAI key)
+
+The Quest Browser has no built-in speech recognition, so the talking patient uses OpenAI's **Realtime API**.
+It hears the nurse, decides what the patient says, and speaks it in one step with very little lag. The OpenAI key stays on a tiny
+**relay** that you deploy for free on Cloudflare. The headset only ever receives a 2-minute session key.
+
+**What the learner does:** hold **A / X** (or **T** on desktop, or tap **🎤 Talk** on the panel) and speak, then let go.
+The patient answers aloud. Their mouth moves with the voice, and the reply appears as a subtitle.
+* **What the patient knows:** the same case facts as the handover and the debrief (history, medicines, allergies, worries).
+* **How the patient speaks:** according to the live state. They gasp single words when very breathless, are muddled when septic, and sound calmer once treated.
+* **What counts as an action:** introducing yourself, asking how they feel, about onset, pain, history, medicines or allergies, and explaining or reassuring.
+  These are recognised from what the nurse says and credited, so you don't also have to press the buttons.
+* **What is saved:** the conversation is stored with the result and shown in the dashboard (Attempts → click an attempt).
+
+### Set it up (about 15 minutes)
+1. **OpenAI:** at platform.openai.com create a *project*, set a **monthly budget** (e.g. £10), and create an API key in that project.
+2. **Cloudflare:** create a free account at dash.cloudflare.com, then go to **Workers & Pages → Create → Create Worker** and press **Deploy**.
+   Then **Edit code**, paste the whole of `tools/ai-relay/worker.js`, and **Deploy** again.
+3. In the worker go to **Settings → Variables and Secrets** and add:
+   * `OPENAI_API_KEY`: *Secret*, your key
+   * `ACCESS_CODE`: *Secret*, a short code your learners type once per headset (e.g. `WARD7`)
+   * `ALLOWED_ORIGINS`: *Text*, your site address, e.g. `https://gabriel-panero.github.io`
+4. Copy the worker address (`https://<name>.<you>.workers.dev`). Open it in a browser: it should show `"ok":true`.
+5. Put the worker address in `config.json` as `"aiRelay": "https://…workers.dev"`. You can also do this in the dashboard:
+   **Scenario settings → Talking patient relay → Download config.json**. Then replace the `config.json` next to `index.html`.
+6. On each headset, start a scenario. Allow the microphone when asked, and type the access code on the keypad the first time.
+
+Defaults:
+* **Conversation:** `gpt-realtime-2.1-mini`
+* **Transcription:** `gpt-4o-mini-transcribe`
+* **Voices:** a different OpenAI voice per patient
+
+To change the models, set `MODEL` / `TRANSCRIBE_MODEL` in the worker settings.
+
+**Cost:** usage is billed by OpenAI per second of audio. With the mini model a scenario costs pence, but **set a budget on the OpenAI project**.
+
+**Privacy:** the learner's voice is sent to OpenAI to be transcribed and answered. Transcripts are saved with the results, so tell learners this.
+No real patient data is involved, as every patient is simulated.
+
+Without a relay, everything else works as before. Patient lines use recorded clips (`assets/voice/`) if you provide them, otherwise text-to-speech plus subtitles.
+On the Quest Browser, text-to-speech is often unavailable, so you get subtitles only.
+
+---
+
+## Examining by touch
+
+Bring a controller to the patient: a **blue ring** appears on a point you can examine. **Hold the grip** to examine it. With hand tracking, rest your index fingertip on the point. On desktop, click and hold.
+
+| Point | What you feel |
+|---|---|
+| Wrist (radial) | The controller vibrates with every beat, at the live heart rate and strength. After about 7 s: rate, rhythm, volume, and warm or cool hands. |
+| Neck (carotid) | The pulse, which can still be felt when the radial is weak (shock). |
+| Forehead | Temperature, sweat, flushing, rash. |
+| Fingertip | Capillary refill. Press for about 5 s and let go: the skin blanches, then refills at the live refill time (normal ≤ 2 s). |
+| Chest | One vibration per breath. Rate, depth, accessory muscles, and equal or reduced expansion. |
+
+The patient looks at your hand while you examine them. Findings appear beside the point and in the session log.
+Pulse, capillary refill and skin together count as the **C – Circulation** assessment.
+
+**Screen size:** use **Screen: M / L / XL** in the main menu. L is the default and about a third larger than v2. **B / Y** brings the panel in front of you at any time.
 
 ---
 
@@ -221,6 +292,9 @@ src/world/materials.js     shared PBR materials
 src/world/bake.js          baked lighting: static-set export, lightmap materials, room reflections
 src/world/optimize.js      static batching for Quest 2
 src/world/layout.js        fixed placements shared by app and baker
+src/patient/palpation.js   examining by touch (pulse, skin, capillary refill, chest)
+src/ai/realtime.js         talking patient: WebRTC voice link to the OpenAI Realtime API
+src/ai/persona.js          who each patient is, their live state, and phrases that count as actions
 src/world/monitor.js       live bedside monitor (canvas texture)
 src/world/ecg12.js         12-lead ECG generator
 src/patient/patient.js     avatar loading, seated pose/IK, breathing, gaze, face, devices
@@ -245,6 +319,7 @@ vendor/three/              three.js (MIT), served locally so it works offline
 tools/                     convert-avatar.html + convert_textures.py: add more patients
 tools/bake/                lightmap baker (export page, C++ path tracer, driver script)
 tools/google-apps-script.gs  results collector for Google Sheets
+tools/ai-relay/worker.js   Cloudflare Worker that keeps the OpenAI key off the headset
 ```
 
 ### Adding a scenario

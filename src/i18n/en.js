@@ -20,8 +20,8 @@ export default {
   'menu.voice': 'Patient voice: {v}', 'menu.voiceSub': 'Text-to-speech + subtitles', 'menu.voiceSubNone': 'Subtitles (no TTS voices)',
   'menu.lang': 'Language: English', 'menu.langSub': 'UK guidance (NHS)',
   'menu.learner': 'Learner: {id}', 'menu.learnerNone': 'Learner: not signed in', 'menu.learnerSub': 'Tap to enter your ID',
-  'menu.helpXR': 'Point and pull the trigger (or pinch) to select. Grip / B / Y: bring this panel to you. Left stick: move · right stick: turn.',
-  'menu.helpDesk': 'Click to select. Drag to look around, WASD to move, Space resets the view. Use "Enter VR" on a Quest headset.',
+  'menu.helpXR': 'Trigger/pinch: select. B / Y: bring this panel to you. Grip on the patient: examine by touch. Hold A / X: talk. Sticks: move / turn.',
+  'menu.helpDesk': 'Click to select. Drag to look, WASD to move, Space resets view. Click-hold the patient to examine; hold T to talk.',
   'on': 'On', 'off': 'Off',
   'loading': 'Preparing the cubicle…', 'loadingPatient': 'Loading the patient…',
   'minutes': '~{m} min',
@@ -127,4 +127,27 @@ export default {
   'env.p1a': 'Your 5 moments', 'env.p1b': 'for hand hygiene', 'env.p1c': 'Before / after patient contact', 'env.p1d': 'After body fluid exposure risk',
   'env.p2a': 'SEPSIS', 'env.p2b': 'Think sepsis.', 'env.p2c': 'Act fast: start the', 'env.p2d': 'Sepsis Six within 1 hour',
   'env.bag1': "Hartmann's", 'env.bag2': '500 mL',
+
+  // hands-on examination
+  'palp.radial': 'Radial pulse', 'palp.carotid': 'Carotid pulse', 'palp.skin': 'Skin (forehead)', 'palp.crt': 'Capillary refill', 'palp.chest': 'Chest movement',
+  'palp.left': 'left', 'palp.right': 'right',
+  'palp.pulseLine': '{hr}/min, {pace}, {rhythm}, {vol}.', 'palp.fast': 'fast', 'palp.slow': 'slow', 'palp.normalRate': 'normal rate',
+  'palp.regular': 'regular', 'palp.irregular': 'irregular', 'palp.volGood': 'good volume', 'palp.volWeak': 'weak and thready', 'palp.volFaint': 'barely palpable', 'palp.volBounding': 'bounding',
+  'palp.handsCool': 'Hands feel cool and clammy.', 'palp.handsWarm': 'Hands warm and well perfused.',
+  'palp.skinLine': 'Feels {what}.', 'palp.hot': 'hot', 'palp.warmish': 'warm', 'palp.warm': 'normal temperature', 'palp.cold': 'cold',
+  'palp.sweaty': 'clammy and sweaty', 'palp.flushed': 'flushed', 'palp.pale': 'pale', 'palp.hives': 'raised, itchy wheals',
+  'palp.chestLine': 'Breathing about {rr}/min: {what}.', 'palp.rapidShallow': 'rapid and shallow', 'palp.slowShallow': 'slow and shallow', 'palp.normalDepth': 'normal depth',
+  'palp.prolongedExp': 'prolonged expiration', 'palp.accessory': 'using accessory muscles', 'palp.equal': 'equal expansion', 'palp.reducedRight': 'reduced expansion on the right',
+  'palp.crtLine': '{s} seconds ({how}).', 'palp.prolonged': 'prolonged', 'palp.normal': 'normal',
+  'palp.crtHint': 'Press the fingertip for about 5 seconds, then let go and watch the colour return.',
+  'palp.help': 'Examine by touch: bring a controller to the wrist, neck, forehead, fingertip or chest and hold the grip (or click and hold on desktop).',
+  's.palpC': 'Circulation assessed by hand (pulse, capillary refill, skin).',
+  // screen size
+  'menu.screen': 'Screen: {v}', 'menu.screenSub': 'Panel size',
+  // AI talking patient
+  'ai.talk': 'Talk', 'ai.hold': 'Hold A / X to talk', 'ai.holdDesk': 'Hold T to talk', 'ai.listening': 'Listening… release to send', 'ai.thinking': 'Patient is thinking…',
+  'ai.connecting': 'Connecting to the patient…', 'ai.ready': 'Talk to the patient', 'ai.speaking': 'Patient speaking', 'ai.off': 'Talking patient not set up (see README)',
+  'ai.error': 'Voice connection failed: {e}', 'ai.code': 'Access code for the talking patient', 'ai.badCode': 'Access code not accepted', 'ai.mic': 'Microphone blocked: allow it for this site in the browser settings',
+  'ai.you': 'You', 'ai.tapTalk': 'Tap to talk', 'ai.tapSend': 'Tap to send',
+  'ai.send': 'Send', 'ai.listeningTap': 'Listening… tap Send when done',
 };

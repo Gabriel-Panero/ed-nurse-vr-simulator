@@ -20,8 +20,8 @@ export default {
   'menu.voice': 'Voce paziente: {v}', 'menu.voiceSub': 'Sintesi vocale + sottotitoli', 'menu.voiceSubNone': 'Sottotitoli (nessuna voce disponibile)',
   'menu.lang': 'Lingua: Italiano', 'menu.langSub': 'Pratica italiana (PS)',
   'menu.learner': 'Studente: {id}', 'menu.learnerNone': 'Studente: non identificato', 'menu.learnerSub': 'Tocca per inserire il tuo ID',
-  'menu.helpXR': 'Punta e premi il grilletto (o fai pinch) per selezionare. Grip / B / Y: avvicina il pannello. Stick sinistro: muoviti · stick destro: ruota.',
-  'menu.helpDesk': 'Clicca per selezionare. Trascina per guardarti intorno, WASD per muoverti, Spazio per ripristinare la vista. Usa "Enter VR" sul visore Quest.',
+  'menu.helpXR': 'Grilletto/pinch: seleziona. B / Y: avvicina il pannello. Grip sul paziente: esame con le mani. Tieni A / X: parla. Stick: muoviti / ruota.',
+  'menu.helpDesk': 'Clicca per selezionare. Trascina per guardare, WASD per muoverti, Spazio ripristina. Clicca e tieni sul paziente per esaminarlo; tieni T per parlare.',
   'on': 'Sì', 'off': 'No',
   'loading': 'Preparazione del box…', 'loadingPatient': 'Caricamento del paziente…',
   'minutes': '~{m} min',
@@ -127,4 +127,27 @@ export default {
   'env.p1a': 'I 5 momenti', 'env.p1b': 'per l\'igiene delle mani', 'env.p1c': 'Prima / dopo il contatto', 'env.p1d': 'Dopo rischio di esposizione',
   'env.p2a': 'SEPSI', 'env.p2b': 'Pensaci.', 'env.p2c': 'Agisci subito: bundle', 'env.p2d': 'della 1ª ora (SSC)',
   'env.bag1': 'Ringer lattato', 'env.bag2': '500 mL',
+
+  // esame obiettivo con le mani
+  'palp.radial': 'Polso radiale', 'palp.carotid': 'Polso carotideo', 'palp.skin': 'Cute (fronte)', 'palp.crt': 'Refill capillare', 'palp.chest': 'Espansione toracica',
+  'palp.left': 'sinistro', 'palp.right': 'destro',
+  'palp.pulseLine': '{hr}/min, {pace}, {rhythm}, {vol}.', 'palp.fast': 'frequente', 'palp.slow': 'lento', 'palp.normalRate': 'frequenza normale',
+  'palp.regular': 'ritmico', 'palp.irregular': 'aritmico', 'palp.volGood': 'di buona ampiezza', 'palp.volWeak': 'debole e filiforme', 'palp.volFaint': 'appena percepibile', 'palp.volBounding': 'scoccante',
+  'palp.handsCool': 'Mani fredde e sudate.', 'palp.handsWarm': 'Mani calde, ben perfuse.',
+  'palp.skinLine': 'Al tatto: {what}.', 'palp.hot': 'calda (febbrile)', 'palp.warmish': 'tiepida', 'palp.warm': 'temperatura normale', 'palp.cold': 'fredda',
+  'palp.sweaty': 'umida e sudata', 'palp.flushed': 'arrossata', 'palp.pale': 'pallida', 'palp.hives': 'pomfi rilevati e pruriginosi',
+  'palp.chestLine': 'Respiro circa {rr}/min: {what}.', 'palp.rapidShallow': 'rapido e superficiale', 'palp.slowShallow': 'lento e superficiale', 'palp.normalDepth': 'profondità normale',
+  'palp.prolongedExp': 'espirazione prolungata', 'palp.accessory': 'uso dei muscoli accessori', 'palp.equal': 'espansione simmetrica', 'palp.reducedRight': 'espansione ridotta a destra',
+  'palp.crtLine': '{s} secondi ({how}).', 'palp.prolonged': 'prolungato', 'palp.normal': 'normale',
+  'palp.crtHint': 'Premi il polpastrello per circa 5 secondi, poi lascia e osserva il ritorno del colore.',
+  'palp.help': 'Esame con le mani: avvicina un controller a polso, collo, fronte, polpastrello o torace e tieni premuto il grip (su desktop: clicca e tieni premuto).',
+  's.palpC': 'Circolo valutato con le mani (polso, refill capillare, cute).',
+  // dimensione schermo
+  'menu.screen': 'Schermo: {v}', 'menu.screenSub': 'Dimensione del pannello',
+  // paziente che parla (IA)
+  'ai.talk': 'Parla', 'ai.hold': 'Tieni premuto A / X per parlare', 'ai.holdDesk': 'Tieni premuto T per parlare', 'ai.listening': 'In ascolto… rilascia per inviare', 'ai.thinking': 'Il paziente sta pensando…',
+  'ai.connecting': 'Collegamento al paziente…', 'ai.ready': 'Parla con il paziente', 'ai.speaking': 'Il paziente sta parlando', 'ai.off': 'Paziente parlante non configurato (vedi README)',
+  'ai.error': 'Connessione vocale non riuscita: {e}', 'ai.code': 'Codice di accesso per il paziente parlante', 'ai.badCode': 'Codice di accesso non accettato', 'ai.mic': 'Microfono bloccato: consentilo per questo sito nelle impostazioni del browser',
+  'ai.you': 'Tu', 'ai.tapTalk': 'Tocca per parlare', 'ai.tapSend': 'Tocca per inviare',
+  'ai.send': 'Invia', 'ai.listeningTap': 'In ascolto… tocca Invia quando hai finito',
 };
