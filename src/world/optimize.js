@@ -3,6 +3,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+// Room layers (see environment.js). Each merged vertex keeps its source object's layer in
+// the 'edLayer' attribute, so a 360° photo can later hide parts of a batched mesh
+// (backdrop.js) without changing the batching that the baked lightmap is matched to.
+export const LAYERS = ['kit', 'bay', 'outside', 'wall'];
+export function layerOf(o, root) {
+  for (let p = o; p && p !== root; p = p.parent) if (p.userData.layer) return p.userData.layer;
+  return 'kit';
+}
+
 export function optimizeStatic(root, dynamic = []) {
   root.updateMatrixWorld(true);
   const skip = new Set();
@@ -28,6 +37,7 @@ export function optimizeStatic(root, dynamic = []) {
       for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name);
       if (!g.attributes.normal) g.computeVertexNormals();
       if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+      g.setAttribute('edLayer', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(Math.max(0, LAYERS.indexOf(layerOf(m, root)))), 1));
       g.morphAttributes = {}; g.clearGroups();
       return g;
     });

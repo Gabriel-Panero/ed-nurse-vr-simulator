@@ -53,6 +53,13 @@ export function buildEnvironment(scene, opts = {}) {
   const root = new THREE.Group(); root.name = 'ED';
   scene.add(root);
   const refs = { root };
+  // Every part of the room carries a layer so a 360° photo can stand in for it (backdrop.js):
+  //   'bay'     this cubicle's floor, ceiling, walls, ceiling lights and curtains
+  //   'outside' the corridor and the neighbouring bays
+  //   'wall'    the bed-head wall's equipment (oxygen, suction, nurse call, clock, sign): optional with a photo
+  //   untagged  movable equipment, always shown (trolley, monitor, IV stand, workstation, bins, chair)
+  const tag = (o, layer) => { o.userData.layer = layer; return o; };
+  const tagSince = (n, layer) => { for (const c of root.children.slice(n)) if (!c.userData.layer) c.userData.layer = layer; };
 
   // ------------------------------------------------------------------ shell
   // Floor, ceiling and long walls are split into pieces (this bay, the neighbouring bays,
@@ -62,11 +69,12 @@ export function buildEnvironment(scene, opts = {}) {
     const m = plane(w, h, mat, opts); place(m); m.updateMatrix();
     const g = m.geometry, p = g.attributes.position, uv = g.attributes.uv, v = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrix); const [a, b] = uvOf(v); uv.setXY(i, a, b); }
+    if (opts && opts.layer) m.userData.layer = opts.layer;
     root.add(m); return m;
   };
   const XS = [[-7, BAY.x0], [BAY.x0, BAY.x1], [BAY.x1, 7]];
   const flat = (mat, y, up, uvOf, opts) => {
-    const rect = (x0, x1, z0, z1) => piece(mat, x1 - x0, z1 - z0, (m) => { m.rotation.x = up ? -Math.PI / 2 : Math.PI / 2; m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2); }, uvOf, opts);
+    const rect = (x0, x1, z0, z1) => piece(mat, x1 - x0, z1 - z0, (m) => { m.rotation.x = up ? -Math.PI / 2 : Math.PI / 2; m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2); }, uvOf, { ...opts, layer: x0 === BAY.x0 && z0 === BAY.z0 ? 'bay' : 'outside' });
     for (const [x0, x1] of XS) rect(x0, x1, BAY.z0, BAY.z1);
     rect(-7, 7, BAY.z1, 4.2);
   };
@@ -77,29 +85,29 @@ export function buildEnvironment(scene, opts = {}) {
 
   const wallMat = M.wall.clone(); wallMat.map = M.wall.map.clone(); wallMat.map.repeat.set(3, 2);
   // back (head) wall
-  for (const [x0, x1] of XS) piece(wallMat, x1 - x0, BAY.h, (m) => m.position.set((x0 + x1) / 2, BAY.h / 2, BAY.z0), (v) => [(v.x + 7) / 14, v.y / BAY.h]);
+  for (const [x0, x1] of XS) piece(wallMat, x1 - x0, BAY.h, (m) => m.position.set((x0 + x1) / 2, BAY.h / 2, BAY.z0), (v) => [(v.x + 7) / 14, v.y / BAY.h], { layer: x0 === BAY.x0 ? 'bay' : 'outside' });
   // left partition (nurse side)
-  const left = plane(3.2, BAY.h, M.wallGreen); left.rotation.y = Math.PI / 2; left.position.set(BAY.x0, BAY.h / 2, 0); root.add(left);
+  const left = tag(plane(3.2, BAY.h, M.wallGreen), 'bay'); left.rotation.y = Math.PI / 2; left.position.set(BAY.x0, BAY.h / 2, 0); root.add(left);
   // corridor far wall
-  for (const [x0, x1] of [[-7, -3.5], [-3.5, 3.5], [3.5, 7]]) piece(wallMat, x1 - x0, BAY.h, (m) => { m.rotation.y = Math.PI; m.position.set((x0 + x1) / 2, BAY.h / 2, 4.2); }, (v) => [(7 - v.x) / 14, v.y / BAY.h]);
+  for (const [x0, x1] of [[-7, -3.5], [-3.5, 3.5], [3.5, 7]]) piece(wallMat, x1 - x0, BAY.h, (m) => { m.rotation.y = Math.PI; m.position.set((x0 + x1) / 2, BAY.h / 2, 4.2); }, (v) => [(7 - v.x) / 14, v.y / BAY.h], { layer: 'outside' });
   // corridor ends
-  for (const sx of [-1, 1]) { const e = plane(5.8, BAY.h, wallMat); e.rotation.y = -sx * Math.PI / 2; e.position.set(sx * 7, BAY.h / 2, (BAY.z0 + 4.2) / 2); root.add(e); }
+  for (const sx of [-1, 1]) { const e = tag(plane(5.8, BAY.h, wallMat), 'outside'); e.rotation.y = -sx * Math.PI / 2; e.position.set(sx * 7, BAY.h / 2, (BAY.z0 + 4.2) / 2); root.add(e); }
   // partition wall end cap facing corridor
-  root.add(box(0.12, BAY.h, 0.12, M.wallGreen, BAY.x0 - 0.06, BAY.h / 2, BAY.z1 - 0.06));
+  root.add(tag(box(0.12, BAY.h, 0.12, M.wallGreen, BAY.x0 - 0.06, BAY.h / 2, BAY.z1 - 0.06), 'bay'));
   // neighbouring bay partition on the far side of the right curtain
-  const leftOuter = plane(3.2, BAY.h, M.wallGreen); leftOuter.rotation.y = -Math.PI / 2; leftOuter.position.set(BAY.x0 - 0.12, BAY.h / 2, 0); root.add(leftOuter);
+  const leftOuter = tag(plane(3.2, BAY.h, M.wallGreen), 'outside'); leftOuter.rotation.y = -Math.PI / 2; leftOuter.position.set(BAY.x0 - 0.12, BAY.h / 2, 0); root.add(leftOuter);
 
   // coved vinyl skirting + wall protection (crash) rails
   const skirtMat = M.floor.clone(); skirtMat.map = M.floor.map.clone(); skirtMat.map.repeat.set(4, 0.08);
-  const addSkirt = (w, x, z, ry) => { const s = plane(w, 0.1, skirtMat, { cast: false }); s.position.set(x, 0.05, z); s.rotation.y = ry; root.add(s); };
-  addSkirt(14, 0, BAY.z0 + 0.002, 0); addSkirt(3.2, BAY.x0 + 0.002, 0, Math.PI / 2); addSkirt(14, 0, 4.198, Math.PI);
-  const rail = (w, x, z, ry) => { const r = box(w, 0.14, 0.025, M.wood, x, 0.92, z, { r: 0.01 }); r.rotation.y = ry; root.add(r); };
-  rail(3.4, 0, BAY.z0 + 0.013, 0); rail(3.2, BAY.x0 + 0.013, 0, Math.PI / 2); rail(10, 0, 4.187, 0);
+  const addSkirt = (w, x, z, ry, layer) => { const s = tag(plane(w, 0.1, skirtMat, { cast: false }), layer); s.position.set(x, 0.05, z); s.rotation.y = ry; root.add(s); };
+  addSkirt(14, 0, BAY.z0 + 0.002, 0, 'bay'); addSkirt(3.2, BAY.x0 + 0.002, 0, Math.PI / 2, 'bay'); addSkirt(14, 0, 4.198, Math.PI, 'outside');
+  const rail = (w, x, z, ry, layer) => { const r = tag(box(w, 0.14, 0.025, M.wood, x, 0.92, z, { r: 0.01 }), layer); r.rotation.y = ry; root.add(r); };
+  rail(3.4, 0, BAY.z0 + 0.013, 0, 'bay'); rail(3.2, BAY.x0 + 0.013, 0, Math.PI / 2, 'bay'); rail(10, 0, 4.187, 0, 'outside');
 
   // fake ambient occlusion in the wall/floor corners
   const aoMat = new THREE.MeshBasicMaterial({ map: T.aoStrip(), transparent: true, depthWrite: false, toneMapped: false }); aoMat.userData.fakeAO = true;
-  const ao = (w, x, z, ry) => { const a = plane(w, 0.35, aoMat, { cast: false, receive: false }); a.position.set(x, 0.175 + 0.101, z); a.rotation.y = ry; root.add(a); };
-  ao(14, 0, BAY.z0 + 0.004, 0); ao(3.2, BAY.x0 + 0.004, 0, Math.PI / 2); ao(14, 0, 4.196, Math.PI);
+  const ao = (w, x, z, ry, layer) => { const a = tag(plane(w, 0.35, aoMat, { cast: false, receive: false }), layer); a.position.set(x, 0.175 + 0.101, z); a.rotation.y = ry; root.add(a); };
+  ao(14, 0, BAY.z0 + 0.004, 0, 'bay'); ao(3.2, BAY.x0 + 0.004, 0, Math.PI / 2, 'bay'); ao(14, 0, 4.196, Math.PI, 'outside');
   const aoFloor = (w, d, x, z, parent = root) => { const am = new THREE.MeshBasicMaterial({ map: T.contactShadow(), transparent: true, depthWrite: false, toneMapped: false }); am.userData.fakeAO = true; const a = plane(w, d, am, { cast: false, receive: false }); a.rotation.x = -Math.PI / 2; a.position.set(x, 0.002, z); parent.add(a); };
 
   // ------------------------------------------------------------------ lighting
@@ -115,8 +123,9 @@ export function buildEnvironment(scene, opts = {}) {
 
   const panelGeo = new THREE.PlaneGeometry(0.58, 0.58);
   const addPanel = (x, z, intensity, group) => {
-    const p = mesh(panelGeo, M.ledPanel, { cast: false, receive: false }); p.rotation.x = Math.PI / 2; p.position.set(x, BAY.h - 0.004, z); root.add(p);
-    const frame = box(0.62, 0.012, 0.62, M.plasticWhite, x, BAY.h - 0.006, z, { cast: false }); root.add(frame);
+    const layer = group === 'bay' ? 'bay' : 'outside';
+    const p = tag(mesh(panelGeo, M.ledPanel, { cast: false, receive: false }), layer); p.rotation.x = Math.PI / 2; p.position.set(x, BAY.h - 0.004, z); root.add(p);
+    const frame = tag(box(0.62, 0.012, 0.62, M.plasticWhite, x, BAY.h - 0.006, z, { cast: false }), layer); root.add(frame);
     if (intensity && !(LOWQ && intensity < 9)) {
       const ra = new THREE.RectAreaLight(0xfff6ea, intensity, 0.58, 0.58);
       ra.position.set(x, BAY.h - 0.02, z); ra.lookAt(x, 0, z); scene.add(ra); lights.rects.push(ra);
@@ -137,7 +146,7 @@ export function buildEnvironment(scene, opts = {}) {
   const head = new THREE.Group(); head.position.set(0, -0.028, 0); fixture.add(head); head.lookAt(KEY_TGT);
   head.add(cyl(0.075, 0.068, 0.05, M.plasticWhite, 0, 0, 0, { seg: 40, cast: false }).rotateX(Math.PI / 2));
   const lens = new THREE.Mesh(new THREE.CircleGeometry(0.058, 40), M.downlight); lens.position.z = 0.0255; head.add(lens);
-  root.add(fixture);
+  root.add(tag(fixture, 'bay'));
 
   const key = new THREE.SpotLight(0xfff3e4, 26, 7, deg(62), 0.9, 2);
   key.position.copy(KEY_POS); key.target.position.copy(KEY_TGT);
@@ -155,10 +164,10 @@ export function buildEnvironment(scene, opts = {}) {
   const trackMat = M.alu;
   const addTrack = (x0, z0, x1, z1) => {
     const len = Math.hypot(x1 - x0, z1 - z0);
-    const t = box(len, 0.025, 0.03, trackMat, (x0 + x1) / 2, BAY.h - 0.06, (z0 + z1) / 2, { cast: false });
+    const t = tag(box(len, 0.025, 0.03, trackMat, (x0 + x1) / 2, BAY.h - 0.06, (z0 + z1) / 2, { cast: false }), 'bay');
     t.rotation.y = -Math.atan2(z1 - z0, x1 - x0); root.add(t);
     // drop rods
-    for (const f of [0.1, 0.5, 0.9]) root.add(cyl(0.006, 0.006, 0.05, trackMat, x0 + (x1 - x0) * f, BAY.h - 0.025, z0 + (z1 - z0) * f, { cast: false, seg: 8 }));
+    for (const f of [0.1, 0.5, 0.9]) root.add(tag(cyl(0.006, 0.006, 0.05, trackMat, x0 + (x1 - x0) * f, BAY.h - 0.025, z0 + (z1 - z0) * f, { cast: false, seg: 8 }), 'bay'));
   };
   addTrack(BAY.x1, BAY.z0, BAY.x1, BAY.z1); addTrack(BAY.x0, BAY.z1, BAY.x1, BAY.z1);
 
@@ -183,12 +192,13 @@ export function buildEnvironment(scene, opts = {}) {
     g.add(make(meshH, M.curtainMesh, bottom + fabricH));
     return g;
   };
-  const right = curtainPanel(3.2, 1.0, 3); right.rotation.y = -Math.PI / 2; right.position.set(BAY.x1, 0, 0); root.add(right);
+  const right = tag(curtainPanel(3.2, 1.0, 3), 'bay'); right.rotation.y = -Math.PI / 2; right.position.set(BAY.x1, 0, 0); root.add(right);
   // front curtain mostly drawn back, leaving the bay open to the corridor
-  const front = curtainPanel(1.1, 2.4, 9); front.position.set(BAY.x1 - 0.6, 0, BAY.z1); root.add(front);
-  const front2 = curtainPanel(0.45, 2.8, 17); front2.position.set(BAY.x0 + 0.28, 0, BAY.z1); root.add(front2);
+  const front = tag(curtainPanel(1.1, 2.4, 9), 'bay'); front.position.set(BAY.x1 - 0.6, 0, BAY.z1); root.add(front);
+  const front2 = tag(curtainPanel(0.45, 2.8, 17), 'bay'); front2.position.set(BAY.x0 + 0.28, 0, BAY.z1); root.add(front2);
 
   // ------------------------------------------------------------------ bed-head services (back wall)
+  let mark = root.children.length;
   const wallZ = BAY.z0;
   const trunk = box(2.6, 0.22, 0.07, M.plasticWhite, 0, 1.46, wallZ + 0.035, { r: 0.012 }); root.add(trunk);
   const outlet = (x, ringCol, text) => {
@@ -237,7 +247,8 @@ export function buildEnvironment(scene, opts = {}) {
   const face = new THREE.Mesh(new THREE.CircleGeometry(0.052, 32), new THREE.MeshStandardMaterial({ map: T.labelTexture(['mmHg', '0 · 300'], { w: 256, h: 256, font: 'bold 34px Arial' }), roughness: 0.4 }));
   face.position.set(-1.32, 1.36, wallZ + 0.049); root.add(face);
 
-  // patient monitor on an articulated wall arm (patient's left)
+  tagSince(mark, 'wall');
+  // patient monitor on an articulated wall arm (patient's left): kept with the movable kit
   const monArm = new THREE.Group(); monArm.position.set(0.72, 1.86, wallZ);
   monArm.add(box(0.1, 0.16, 0.03, M.plasticGrey, 0, 0, 0.015, { r: 0.008 }));
   const armSeg = box(0.05, 0.04, 0.26, M.plasticGrey, 0, 0, 0.15, { r: 0.012 }); monArm.add(armSeg);
@@ -255,6 +266,7 @@ export function buildEnvironment(scene, opts = {}) {
   refs.monitor = { group: monitor, screen, cableAnchor: new THREE.Vector3(0.55, 1.62, wallZ + 0.32) };
 
   // sharps bin, gloves, alcohol gel, apron roll (left partition wall, nurse side)
+  mark = root.children.length;
   const wx = BAY.x0;
   const sharps = new THREE.Group(); sharps.position.set(wx + 0.12, 1.12, -0.95);
   sharps.add(box(0.2, 0.24, 0.16, M.sharpsYellow, 0, 0, 0, { r: 0.012 }));
@@ -276,6 +288,7 @@ export function buildEnvironment(scene, opts = {}) {
   refs.gel = gel;
   root.add(cyl(0.05, 0.05, 0.3, new THREE.MeshStandardMaterial({ color: '#f5f3ea', roughness: 0.7 }), wx + 0.06, 1.62, 0.95).rotateX(Math.PI / 2));
 
+  tagSince(mark, 'bay');   // fixed to this cubicle's partition, so they go when the photo is the room
   // clinical waste (orange-lidded) and domestic waste pedal bins
   const bin = (x, z, lid) => {
     const g = new THREE.Group(); g.position.set(x, 0, z);
@@ -295,6 +308,7 @@ export function buildEnvironment(scene, opts = {}) {
   root.add(chair); aoFloor(0.9, 0.9, wx + 0.35, 1.1);
 
   // wall clock (driven in update) and bay signage
+  mark = root.children.length;
   const clock = new THREE.Group(); clock.position.set(-0.2, 2.25, wallZ + 0.03);
   clock.add(cyl(0.16, 0.16, 0.04, M.plasticWhite, 0, 0, 0, { seg: 48 }).rotateX(Math.PI / 2));
   const dialTex = (() => { const c = T.mkCanvas(512), x = c.getContext('2d'); x.fillStyle = '#fbfbf8'; x.fillRect(0, 0, 512, 512); x.translate(256, 256);
@@ -308,6 +322,7 @@ export function buildEnvironment(scene, opts = {}) {
   root.add(clock);
   const sign = label(() => [{ text: t('env.sign1'), font: 'bold 44px Arial', color: '#ffffff' }, { text: t('env.sign2'), font: '44px Arial', color: '#ffffff' }], 0.42, 0.16, { bg: '#005eb8' }, 512);
   sign.position.set(0.6, 2.32, wallZ + 0.005); root.add(sign);
+  tagSince(mark, 'wall');
 
   // ------------------------------------------------------------------ trolley (ED stretcher)
   const trolley = buildTrolley(M);
@@ -338,6 +353,7 @@ export function buildEnvironment(scene, opts = {}) {
   aoFloor(0.8, 0.8, 0, 0, wow);
 
   // ------------------------------------------------------------------ corridor dressing
+  mark = root.children.length;
   // crash trolley
   const crash = new THREE.Group(); crash.position.set(-0.35, 0, 3.78); crash.rotation.y = Math.PI;
   crash.add(box(0.72, 0.9, 0.5, M.red, 0, 0.55, 0, { r: 0.02 }));
@@ -354,6 +370,7 @@ export function buildEnvironment(scene, opts = {}) {
   poster2.position.set(1.15, 1.45, 4.195); poster2.rotation.y = Math.PI; root.add(poster2);
   // opposite cubicle with its curtain drawn
   const opp = curtainPanel(2.6, 1.6, 41); opp.rotation.y = Math.PI; opp.position.set(3.4, 0, 4.15); root.add(opp);
+  tagSince(mark, 'outside');
 
   // objects that move or change at runtime are kept out of static batching
   refs.dynamic = [refs.clock.h, refs.clock.m, refs.clock.s, refs.monitor.screen, refs.iv.bagGroup, refs.flowmeter.ball];

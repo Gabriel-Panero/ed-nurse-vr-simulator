@@ -4,3 +4,7 @@ tools/bake/lmbake.exe
 tools/bake/work/
 __pycache__/
 .DS_Store
+# 360° room photos: not published by accident (licensed photos, real wards).
+# Publish one you have the rights to with: git add -f assets/backdrops/<file>.jpg
+assets/backdrops/*
+!assets/backdrops/test-room.jpg

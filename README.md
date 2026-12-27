@@ -5,6 +5,14 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
+**Room from a 360° photo** (new):
+* **Put the scenario in your own department.** Upload a 360° photo of a real room in the dashboard. It becomes the room
+  around the 3D trolley, monitor and equipment, or replaces only the corridor outside the cubicle. Line it up with sliders
+  while a **live preview** shows the simulator itself, then download one update with `config.json` and the photo.
+  One room for every scenario, or a different one per scenario. See [Room from a 360° photo](#room-from-a-360-photo).
+* **A clearer dashboard:** results and set-up tabs are grouped, settings sit in cards, and a bar at the bottom shows
+  changes that are not on your site yet and packs them for publishing.
+
 **Version 3** adds:
 * **A patient you can talk to.** Hold A / X and speak. An AI patient answers in a realistic voice, in English or Italian, and replies according to how ill they are at that moment.
 * **Examining by touch.** Feel the radial and carotid pulse (the controller vibrates at the live heart rate), skin temperature and sweat, capillary refill and chest movement.
@@ -174,7 +182,7 @@ The patient answers aloud. Their mouth moves with the voice, and the reply appea
    * `ALLOWED_ORIGINS`: *Text*, your site address, e.g. `https://gabriel-panero.github.io`
 4. Copy the worker address (`https://<name>.<you>.workers.dev`). Open it in a browser: it should show `"ok":true`.
 5. Put the worker address in `config.json` as `"aiRelay": "https://…workers.dev"`. You can also do this in the dashboard:
-   **Scenario settings → Talking patient relay → Download config.json**. Then replace the `config.json` next to `index.html`.
+   **Scenarios → Talking patient relay**, then **Download** in the bar at the bottom. Then replace the `config.json` next to `index.html`.
 6. On each headset, start a scenario. Allow the microphone when asked, and type the access code on the keypad the first time.
 
 Defaults:
@@ -227,9 +235,12 @@ Open **`dashboard.html`** (link on the landing page) on a desktop browser.
 * **Learners** and **Attempts:** sortable tables. Click an attempt for its full debrief: domains, timeline,
   safety events and action log.
 * Filters for period, cohort, scenario, learner and language. Export to CSV or JSON.
-* **Scenario settings:** switch scenarios on or off and change time limits, the target time of each
-  expected action, coach hints, speed, default language and whether a learner ID is required. The page then
-  **writes `config.json`**, which every headset reads from next to `index.html`.
+* **Scenarios:** switch scenarios on or off and change time limits, the target time of each
+  expected action, coach hints, speed, default language and whether a learner ID is required.
+* **Room (360° photo):** see [Room from a 360° photo](#room-from-a-360-photo).
+* Changes in **Scenarios** and **Room** are kept in the browser until you publish them. A bar at the bottom shows
+  that the site does not have them yet. **Download update** gives a `.zip` with `config.json` (which every headset reads
+  from next to `index.html`) and any new photos; with no photos it is just `config.json`.
 * **Data:**
   * load from a Google Sheet, from this device, or from exported files
   * or try the built-in **demo cohort**
@@ -253,9 +264,37 @@ on each headset (last 500).
   "institution": "St Elsewhere ED", "cohort": "Band 5 preceptorship · Mar 2027",
   "resultsEndpoint": "https://script.google.com/macros/s/…/exec", "resultsKey": "…",
   "defaultLang": "en", "requireLearnerId": true, "coach": true, "speed": 1, "voice": true,
-  "scenarios": { "sepsis": { "minutes": 15, "deadlines": { "abx": 1800 } }, "stemi": { "enabled": false } }
+  "scenarios": { "sepsis": { "minutes": 15, "deadlines": { "abx": 1800 } }, "stemi": { "enabled": false } },
+  "room": { "photo": "assets/backdrops/room.jpg", "mode": "room", "turn": 0, "height": 1.6, "size": 12, "x": 0, "z": 0,
+            "brightness": 1, "wallKit": true, "lightFromPhoto": true }
 }
 ```
+A scenario can have its own `"room"` inside `"scenarios"`, e.g. `"scenarios": { "anaphylaxis": { "room": { … } } }`.
+
+### Room from a 360° photo
+Learners train best in a place they recognise. In the dashboard, open **Room (360° photo)**:
+1. **Applies to:** all scenarios, or one scenario (it then uses its own photo instead of the shared one).
+2. **360° photo:** drop or choose an equirectangular photo (2:1, e.g. 6000 × 3000, from any 360° camera or phone app).
+   The dashboard checks the shape and resolution and resizes it for headsets: **Standard 4096 × 2048** works on every
+   headset including Quest 2; **High 8192 × 4096** is for Quest 3, Vision Pro and desktop. **Try the test room** loads
+   `assets/backdrops/test-room.jpg`, a generated room with labelled walls and a 1 m floor grid for checking alignment.
+3. **Where the photo goes:**
+   * **Outside the cubicle:** the modelled cubicle stays; the photo replaces the corridor seen through the open curtain.
+   * **The whole room:** the photo is the room. The trolley, patient, monitor, IV stand, workstation, bins and chair
+     stay in 3D; optionally the bed-head wall (oxygen, suction, nurse call, clock) too. The patient can be lit by the photo.
+4. **Line it up:** turn, camera height, distance to the walls, move left/right and forward/back, brightness. The live
+   preview is the simulator itself (drag to look, W A S D to walk).
+5. **Download update** in the bar at the bottom, unzip into the site folder, and publish.
+
+How it works: the photo is projected onto a sphere whose lower half is flattened into a floor at the camera height, so
+the floor stays at the right depth and scale as the learner walks. Parts of the room are tagged (`bay`, `outside`,
+`wall`, movable kit) before batching, and a batched mesh is split by tag only when a photo is used. The baked lightmap
+therefore still matches, and on Quest 2 the full-room mode draws fewer meshes than the modelled room.
+
+**Taking the photo:** stand where the learner would stand beside the bed, camera at eye height (about 1.6 m), with the bed
+in front of you. Clear the room of patients, staff and anything showing patient information, and get permission from the
+ward. **Rights:** use only photos you may publish. `assets/backdrops/` is ignored by git, so a licensed or real-ward photo
+is not pushed to a public repository by accident. Add one deliberately with `git add -f assets/backdrops/<file>.jpg`.
 
 ---
 
@@ -286,11 +325,13 @@ Brightness can be tuned without re-tracing: `--skip-export --skip-trace --bay 16
 index.html                 landing page, import map, Enter VR button
 dashboard.html             instructor dashboard (src/dashboard/dashboard.js)
 config.json                headset settings (written by the dashboard)
+assets/backdrops/          360° room photos (git-ignored except the generated test-room.jpg)
 src/main.js                renderer, XR session, app state machine, wiring
 src/world/environment.js   ED cubicle, lighting, trolley, wall services, IV stand, workstation
 src/world/materials.js     shared PBR materials
 src/world/bake.js          baked lighting: static-set export, lightmap materials, room reflections
-src/world/optimize.js      static batching for Quest 2
+src/world/optimize.js      static batching for Quest 2 (keeps each part's room layer)
+src/world/backdrop.js      360° photo room: grounded projection, layer hiding, light from the photo
 src/world/layout.js        fixed placements shared by app and baker
 src/patient/palpation.js   examining by touch (pulse, skin, capillary refill, chest)
 src/ai/realtime.js         talking patient: WebRTC voice link to the OpenAI Realtime API

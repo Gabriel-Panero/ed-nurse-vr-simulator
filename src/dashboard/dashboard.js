@@ -1,7 +1,9 @@
 // Instructor dashboard: cohort results, item analysis, learners, attempt detail,
-// scenario settings (config.json generator) and data sources (Google Sheet, this
-// device, file import, demo data). Plain DOM + SVG, no dependencies.
+// scenario settings and the 360° photo room (config.json generator, with a live preview
+// of the simulator), and data sources (Google Sheet, this device, file import, demo data).
+// Plain DOM + SVG; fflate (MIT) packs the site update.
 import { SCENARIOS, SCENARIO } from '../sim/scenarios.js';
+import { zipSync, strToU8 } from '../../tools/addons/libs/fflate.module.js';
 import { aLabel, ACTION } from '../sim/actions.js';
 import { setLang, getLang, t as T, tx } from '../i18n/i18n.js';
 
@@ -9,7 +11,8 @@ import { setLang, getLang, t as T, tx } from '../i18n/i18n.js';
 const STR = {
   en: {
     title: 'Instructor dashboard', openSim: 'Open simulator',
-    tabs: { overview: 'Overview', items: 'Item analysis', learners: 'Learners', attempts: 'Attempts', settings: 'Scenario settings', data: 'Data' },
+    tabs: { overview: 'Overview', items: 'Item analysis', learners: 'Learners', attempts: 'Attempts', settings: 'Scenarios', room: 'Room (360° photo)', data: 'Data' },
+    groups: { results: 'Results', setup: 'Set-up' },
     attemptsN: (n) => `${n} attempt${n === 1 ? '' : 's'}`,
     f: { range: 'Period', all: 'All time', d7: 'Last 7 days', d30: 'Last 30 days', d90: 'Last 90 days', cohort: 'Cohort', allCohorts: 'All cohorts', scenario: 'Scenario', allScen: 'All scenarios', learner: 'Learner', learnerPh: 'ID contains…', lang: 'Language', allLang: 'All', clear: 'Clear filters' },
     k: { mean: 'Mean score', attempts: 'Attempts', learners: 'Learners', pass: 'At or above pass mark', crit: 'Critical actions on time', passNote: (p) => `pass mark ${p}%`, critNote: 'of critical actions across attempts', meanNote: (m) => `median ${m}%` },
@@ -27,7 +30,9 @@ const STR = {
     d: { close: 'Close', domains: 'Domains', timeline: 'Expected actions', done: 'Done at', notDone: 'Not done', unsafe: 'Unsafe actions given', safety: 'Safety events', log: 'Action log', meta: (r) => `${r.learner || '—'} · ${r.cohort || '—'} · ${r.device || ''}`, news: 'NEWS2', end: 'Ended', convo: 'Conversation with the patient', nurse: 'Nurse', patient: 'Patient', byVoice: 'said aloud', byHands: 'by hand' },
     palp: { palp_radial: 'Felt the radial pulse', palp_carotid: 'Felt the carotid pulse', palp_skin: 'Felt the skin (temperature, sweat)', palp_crt: 'Checked capillary refill', palp_chest: 'Felt chest movement' },
     s: {
-      intro: 'These settings are read by every headset from config.json next to index.html. Edit here, then download the file and replace config.json on your web server.',
+      intro: 'Every headset reads these settings from config.json on your site. Changes are kept in this browser until you download them (bar at the bottom) and put them on the site.',
+      scenH: 'Untick a scenario to hide it on the headsets. Target times are when each action should be done by; change them to match local policy.',
+      ownRoom: 'Own room', roomLink: 'Room…', changed: (n) => `${n} target time${n === 1 ? '' : 's'} changed`, adv: 'Advanced: config.json', reload: 'Reload from site (discards changes)',
       general: 'General', institution: 'Institution', cohort: 'Cohort label', cohortH: 'Saved with each result, e.g. "Band 5 preceptorship · Mar 2027".',
       endpoint: 'Results endpoint', endpointH: 'Google Apps Script web app URL (see tools/google-apps-script.gs). Leave empty to keep results on the headset only.',
       relay: 'Talking patient relay', relayH: 'Cloudflare Worker URL from tools/ai-relay (holds your OpenAI key). Leave empty to turn the talking patient off.',
@@ -49,11 +54,39 @@ const STR = {
       emptyT: 'No results yet', emptyD: 'Load attempts from the Data tab: connect the Google Sheet, import a file, or try the demo cohort.', goData: 'Go to Data',
       noMatch: 'No attempts match these filters.',
     },
+    r: {
+      intro: 'Put the scenarios in a real room: upload a 360° photo of your own department and line it up with the 3D equipment. The preview is the simulator itself.',
+      target: 'Applies to', all: 'All scenarios', own: 'own room',
+      inherits: 'This scenario uses the room set for all scenarios.', makeOwn: 'Use a different photo for this scenario', removeOwn: 'Go back to the room for all scenarios',
+      photo: '360° photo', drop: 'Drop a 360° photo here', or: 'or', choose: 'Choose a photo…', replace: 'Replace…', remove: 'Remove photo', test: 'Try the test room',
+      url: 'Or an image address', urlH: 'A photo already on your site (e.g. assets/backdrops/ward.jpg) or an https address that allows embedding.', use: 'Use',
+      quality: 'Headset quality', q4: 'Standard · 4096 × 2048 (every headset, Quest 2 included)', q8: 'High · 8192 × 4096 (Quest 3, Vision Pro, desktop)', qH: 'Applies to the next photo you choose.',
+      working: 'Preparing the photo…', ok360: '360° shape (2:1)',
+      not360: (r) => `This is not a 360° photo: its shape is ${r}:1 and it must be 2:1 (e.g. 6000 × 3000).`,
+      near360: (r) => `Slightly off 2:1 (${r}:1): the photo will be stretched a little.`,
+      lowRes: (w) => `Only ${w} px wide: it will look soft in a headset (4096 px or more is best).`,
+      saved: (w, hh, mb) => `Ready for the headset: ${w} × ${hh} px, ${mb} MB.`, notOnSite: 'Not on your site yet: it is included in the download.', onSite: 'Loaded from your site.',
+      loadFail: 'This file could not be read as an image. Use a JPG or PNG.',
+      where: 'Where the photo goes', mOff: 'Off', mOffD: 'The modelled ED cubicle, no photo.', mOutside: 'Outside the cubicle', mOutsideD: 'The cubicle stays; the photo replaces the corridor seen past the curtain.', mRoom: 'The whole room', mRoomD: 'The photo is the room; the trolley, monitor, IV stand and workstation stay in 3D.',
+      wallKit: 'Keep the bed-head wall (oxygen, suction, nurse call, clock)', light: 'Light the patient from the photo',
+      align: 'Line it up', alignH: 'Easiest when the photo was taken where the learner stands, camera at eye height, with the bed in front.',
+      turn: 'Turn', height: 'Camera height', size: 'Distance to the walls', x: 'Move left / right', z: 'Move forward / back', brightness: 'Brightness', reset: 'Reset',
+      rights: 'Use only photos you have the rights to, with no patients, staff or patient information visible. On a public site anyone can download the photo.',
+      preview: 'Live preview', previewH: 'Click the preview, then drag to look around and use W A S D to walk. Space goes back to the start.', resetView: 'Back to the start position',
+      loading: 'Loading the simulator…', showing: 'Showing your settings.', off: 'No photo: showing the modelled cubicle.', previewErr: (m) => `Preview problem: ${m}`,
+    },
+    pub: {
+      dirty: 'Changes saved in this browser, not on your site yet.', after: 'Downloaded. Put the files on your site; this bar goes once the site has them.',
+      zip: 'Download update (.zip)', cfg: 'config.json only', discard: 'Discard changes', discardQ: 'Discard all changes and go back to the settings on your site?', how: 'How to publish',
+      steps: ['Unzip it into your site folder, next to index.html: config.json is replaced and photos go into assets/backdrops/.', 'Upload the folder, or commit and push it if the site is on GitHub Pages.', 'Reload the simulator on the headsets.'],
+      git: 'Photos in assets/backdrops are ignored by git, so a licensed photo is not published by accident. For a photo you may publish, use git add -f.',
+    },
     outKeys: { improving: 'Improving', unchanged: 'Unchanged', deteriorating: 'Deteriorating', peri: 'Peri-arrest' },
   },
   it: {
     title: 'Pannello istruttore', openSim: 'Apri il simulatore',
-    tabs: { overview: 'Panoramica', items: 'Analisi degli item', learners: 'Discenti', attempts: 'Tentativi', settings: 'Impostazioni scenari', data: 'Dati' },
+    tabs: { overview: 'Panoramica', items: 'Analisi degli item', learners: 'Discenti', attempts: 'Tentativi', settings: 'Scenari', room: 'Ambiente (foto 360°)', data: 'Dati' },
+    groups: { results: 'Risultati', setup: 'Configurazione' },
     attemptsN: (n) => `${n} tentativ${n === 1 ? 'o' : 'i'}`,
     f: { range: 'Periodo', all: 'Sempre', d7: 'Ultimi 7 giorni', d30: 'Ultimi 30 giorni', d90: 'Ultimi 90 giorni', cohort: 'Gruppo', allCohorts: 'Tutti i gruppi', scenario: 'Scenario', allScen: 'Tutti gli scenari', learner: 'Discente', learnerPh: 'ID contiene…', lang: 'Lingua', allLang: 'Tutte', clear: 'Azzera filtri' },
     k: { mean: 'Punteggio medio', attempts: 'Tentativi', learners: 'Discenti', pass: 'Pari o sopra la soglia', crit: 'Azioni critiche in tempo', passNote: (p) => `soglia ${p}%`, critNote: 'delle azioni critiche nei tentativi', meanNote: (m) => `mediana ${m}%` },
@@ -71,7 +104,9 @@ const STR = {
     d: { close: 'Chiudi', domains: 'Aree', timeline: 'Azioni attese', done: 'Eseguita a', notDone: 'Non eseguita', unsafe: 'Azioni non sicure', safety: 'Eventi di sicurezza', log: 'Registro azioni', meta: (r) => `${r.learner || '—'} · ${r.cohort || '—'} · ${r.device || ''}`, news: 'NEWS2', end: 'Termine', convo: 'Conversazione con il paziente', nurse: 'Infermiere', patient: 'Paziente', byVoice: 'a voce', byHands: 'con le mani' },
     palp: { palp_radial: 'Polso radiale palpato', palp_carotid: 'Polso carotideo palpato', palp_skin: 'Cute palpata (temperatura, sudore)', palp_crt: 'Refill capillare verificato', palp_chest: 'Espansione toracica palpata' },
     s: {
-      intro: 'Ogni visore legge queste impostazioni dal file config.json accanto a index.html. Modificale qui, scarica il file e sostituisci config.json sul server web.',
+      intro: 'Ogni visore legge queste impostazioni dal file config.json del sito. Le modifiche restano in questo browser finché non le scarichi (barra in basso) e le metti sul sito.',
+      scenH: 'Togli la spunta per nascondere uno scenario sui visori. I tempi obiettivo indicano entro quando eseguire ogni azione; adattali ai protocolli locali.',
+      ownRoom: 'Ambiente proprio', roomLink: 'Ambiente…', changed: (n) => `${n} temp${n === 1 ? 'o' : 'i'} obiettivo modificat${n === 1 ? 'o' : 'i'}`, adv: 'Avanzate: config.json', reload: 'Ricarica dal sito (annulla le modifiche)',
       general: 'Generali', institution: 'Struttura', cohort: 'Etichetta del gruppo', cohortH: 'Salvata con ogni risultato, es. "Neoassunti PS · mar 2027".',
       endpoint: 'Indirizzo per i risultati', endpointH: 'URL della web app Google Apps Script (vedi tools/google-apps-script.gs). Lascia vuoto per tenere i risultati solo sul visore.',
       relay: 'Relay del paziente parlante', relayH: 'URL del Cloudflare Worker di tools/ai-relay (contiene la chiave OpenAI). Lascia vuoto per disattivare il paziente parlante.',
@@ -92,6 +127,33 @@ const STR = {
       clear: 'Cancella tutti i dati caricati', loadedN: (n, src) => `Caricat${n === 1 ? 'o' : 'i'} ${n} tentativ${n === 1 ? 'o' : 'i'} da ${src}.`, fail: (e) => `Caricamento non riuscito: ${e}`, noneDevice: 'Nessun tentativo salvato su questo dispositivo.',
       emptyT: 'Ancora nessun risultato', emptyD: 'Carica i tentativi dalla scheda Dati: collega il Foglio Google, importa un file o prova il gruppo dimostrativo.', goData: 'Vai a Dati',
       noMatch: 'Nessun tentativo corrisponde ai filtri.',
+    },
+    r: {
+      intro: 'Ambienta gli scenari in una stanza reale: carica una foto a 360° del tuo reparto e allineala con le attrezzature 3D. L\'anteprima è il simulatore stesso.',
+      target: 'Vale per', all: 'Tutti gli scenari', own: 'ambiente proprio',
+      inherits: 'Questo scenario usa l\'ambiente impostato per tutti gli scenari.', makeOwn: 'Usa una foto diversa per questo scenario', removeOwn: 'Torna all\'ambiente di tutti gli scenari',
+      photo: 'Foto a 360°', drop: 'Trascina qui una foto a 360°', or: 'oppure', choose: 'Scegli una foto…', replace: 'Sostituisci…', remove: 'Rimuovi foto', test: 'Prova la stanza di prova',
+      url: 'Oppure un indirizzo immagine', urlH: 'Una foto già presente sul sito (es. assets/backdrops/reparto.jpg) o un indirizzo https che consente l\'incorporamento.', use: 'Usa',
+      quality: 'Qualità nel visore', q4: 'Standard · 4096 × 2048 (tutti i visori, anche Quest 2)', q8: 'Alta · 8192 × 4096 (Quest 3, Vision Pro, desktop)', qH: 'Vale per la prossima foto che scegli.',
+      working: 'Preparo la foto…', ok360: 'Formato 360° (2:1)',
+      not360: (r) => `Non è una foto a 360°: il formato è ${r}:1 e deve essere 2:1 (es. 6000 × 3000).`,
+      near360: (r) => `Leggermente diverso da 2:1 (${r}:1): la foto sarà un po' deformata.`,
+      lowRes: (w) => `Solo ${w} px di larghezza: nel visore sembrerà sfocata (meglio 4096 px o più).`,
+      saved: (w, hh, mb) => `Pronta per il visore: ${w} × ${hh} px, ${mb} MB.`, notOnSite: 'Non ancora sul sito: è inclusa nel download.', onSite: 'Caricata dal sito.',
+      loadFail: 'Impossibile leggere il file come immagine. Usa un JPG o un PNG.',
+      where: 'Dove va la foto', mOff: 'Nessuna', mOffD: 'Il box di PS modellato, senza foto.', mOutside: 'Fuori dal box', mOutsideD: 'Il box resta; la foto sostituisce il corridoio visto oltre la tenda.', mRoom: 'Tutta la stanza', mRoomD: 'La foto è la stanza; barella, monitor, asta per flebo e postazione restano in 3D.',
+      wallKit: 'Mantieni la parete testaletto (ossigeno, aspirazione, chiamata, orologio)', light: 'Illumina il paziente con la luce della foto',
+      align: 'Allinea', alignH: 'Più facile se la foto è stata scattata dove si trova il discente, con la fotocamera all\'altezza degli occhi e il letto davanti.',
+      turn: 'Rotazione', height: 'Altezza della fotocamera', size: 'Distanza dalle pareti', x: 'Sposta a sinistra / destra', z: 'Sposta avanti / indietro', brightness: 'Luminosità', reset: 'Ripristina',
+      rights: 'Usa solo foto di cui hai i diritti, senza pazienti, personale o dati dei pazienti visibili. Su un sito pubblico chiunque può scaricare la foto.',
+      preview: 'Anteprima dal vivo', previewH: 'Fai clic sull\'anteprima, poi trascina per guardarti intorno e usa W A S D per muoverti. Spazio riporta all\'inizio.', resetView: 'Torna alla posizione iniziale',
+      loading: 'Carico il simulatore…', showing: 'Mostra le tue impostazioni.', off: 'Nessuna foto: mostra il box modellato.', previewErr: (m) => `Problema nell'anteprima: ${m}`,
+    },
+    pub: {
+      dirty: 'Modifiche salvate in questo browser, non ancora sul sito.', after: 'Scaricato. Metti i file sul sito; questa barra sparisce quando il sito li ha.',
+      zip: 'Scarica aggiornamento (.zip)', cfg: 'Solo config.json', discard: 'Annulla modifiche', discardQ: 'Annullare tutte le modifiche e tornare alle impostazioni del sito?', how: 'Come pubblicare',
+      steps: ['Estrai lo zip nella cartella del sito, accanto a index.html: config.json viene sostituito e le foto vanno in assets/backdrops/.', 'Carica la cartella, oppure fai commit e push se il sito è su GitHub Pages.', 'Ricarica il simulatore sui visori.'],
+      git: 'Le foto in assets/backdrops sono ignorate da git, così una foto con licenza non viene pubblicata per errore. Per una foto che puoi pubblicare usa git add -f.',
     },
     outKeys: { improving: 'In miglioramento', unchanged: 'Invariato', deteriorating: 'In peggioramento', peri: 'Peri-arresto' },
   },
@@ -188,14 +250,19 @@ function filtered() {
 const critMissed = (r) => r.items.filter((i) => i.critical && i.t == null).length;
 
 // ---------------------------------------------------------------- shell
-const TABS = ['overview', 'items', 'learners', 'attempts', 'settings', 'data'];
+const TABS = ['overview', 'items', 'learners', 'attempts', 'settings', 'room', 'data'];
+const TAB_GROUPS = [['results', ['overview', 'items', 'learners', 'attempts']], ['setup', ['settings', 'room', 'data']]];
+const SETUP_TABS = ['settings', 'room', 'data'];
 function renderShell() {
   document.documentElement.lang = getLang() === 'it' ? 'it' : 'en-GB';
   document.title = `ED Nurse VR · ${L().title}`;
   for (const el of document.querySelectorAll('[data-t]')) el.textContent = L()[el.dataset.t];
   for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === getLang()));
   const nav = document.querySelector('nav.tabs');
-  nav.replaceChildren(...TABS.map((id) => h('button', { role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => go(id) }, L().tabs[id])));
+  nav.replaceChildren(...TAB_GROUPS.flatMap(([g, ids], gi) => [
+    h('span', { class: `tabgroup${gi ? ' sep' : ''}`, 'aria-hidden': 'true' }, L().groups[g]),
+    ...ids.map((id) => h('button', { role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => go(id) }, L().tabs[id])),
+  ]));
   const cohorts = [...new Set(S.records.map((r) => r.cohort).filter(Boolean))];
   document.getElementById('subtitle').textContent = [prefs.institution || S.config?.institution, cohorts.length === 1 ? cohorts[0] : null].filter(Boolean).join(' · ') || 'ED Nurse VR Simulator';
   document.getElementById('count').textContent = L().attemptsN(S.records.length);
@@ -204,7 +271,7 @@ function go(tab) { S.tab = tab; history.replaceState(null, '', `#${tab}`); rende
 
 function renderFilters() {
   const el = document.getElementById('filters');
-  if (['settings', 'data'].includes(S.tab)) { el.hidden = true; return; }
+  if (SETUP_TABS.includes(S.tab)) { el.hidden = true; return; }
   el.hidden = false;
   const F = L().f, f = S.filters;
   const sel = (key, opts) => h('select', { onchange: (e) => { f[key] = e.target.value; render(); } }, opts.map(([v, txt]) => h('option', { value: v, selected: f[key] === v }, txt)));
@@ -220,14 +287,14 @@ function renderFilters() {
   );
 }
 
-function render() { renderShell(); renderFilters(); renderView(); }
+function render() { renderShell(); renderFilters(); renderView(); updatePubBar(); }
 function renderView() {
   const v = document.getElementById('view');
-  const views = { overview: viewOverview, items: viewItems, learners: viewLearners, attempts: viewAttempts, settings: viewSettings, data: viewData };
+  const views = { overview: viewOverview, items: viewItems, learners: viewLearners, attempts: viewAttempts, settings: viewSettings, room: viewRoom, data: viewData };
   const demo = S.records.some((r) => r.demo);
   const nodes = [];
-  if (demo && !['data'].includes(S.tab)) nodes.push(h('div', { class: 'card', style: { marginBottom: '14px', padding: '10px 14px', display: 'flex', gap: '12px', alignItems: 'center' } }, h('span', { class: 'pill' }, h('span', { class: 'dot', style: { background: 'var(--warning)' } }), 'Demo'), L().data.demoBanner, h('button', { class: 'linkbtn', onclick: () => { S.records = S.records.filter((r) => !r.demo); saveRecords(); render(); } }, L().data.removeDemo)));
-  if (!S.records.length && !['settings', 'data'].includes(S.tab)) {
+  if (demo && !SETUP_TABS.includes(S.tab)) nodes.push(h('div', { class: 'card', style: { marginBottom: '14px', padding: '10px 14px', display: 'flex', gap: '12px', alignItems: 'center' } }, h('span', { class: 'pill' }, h('span', { class: 'dot', style: { background: 'var(--warning)' } }), 'Demo'), L().data.demoBanner, h('button', { class: 'linkbtn', onclick: () => { S.records = S.records.filter((r) => !r.demo); saveRecords(); render(); } }, L().data.removeDemo)));
+  if (!S.records.length && !SETUP_TABS.includes(S.tab)) {
     nodes.push(h('div', { class: 'card empty' }, h('h3', {}, L().data.emptyT), h('p', {}, L().data.emptyD), h('button', { class: 'btn primary', onclick: () => go('data') }, L().data.goData)));
   } else nodes.push(...[].concat((views[S.tab] || viewOverview)()));
   v.replaceChildren(...nodes);
@@ -477,23 +544,55 @@ function openAttempt(r) {
 const safeLabel = (id) => { if (L().palp[id]) return L().palp[id]; try { return (ACTION[id] && aLabel(ACTION[id])) || id; } catch (e) { return id; } };
 
 // ---------------------------------------------------------------- settings / config.json
+// S.server is config.json as it is on the site; S.config is the draft being edited, kept in
+// this browser (localStorage) until it is downloaded and published. Uploaded 360° photos
+// are kept in IndexedDB until then.
 const DEFAULT_CONFIG = { institution: '', cohort: '', resultsEndpoint: '', resultsKey: '', aiRelay: '', defaultLang: '', requireLearnerId: false, coach: true, speed: 1, voice: true, scenarios: {} };
+// keep in step with ROOM_DEFAULTS in src/world/backdrop.js
+const ROOM_DEF = { photo: '', mode: 'off', turn: 0, height: 1.6, size: 12, x: 0, z: 0, brightness: 1, wallKit: true, lightFromPhoto: true };
+const clone = (o) => JSON.parse(JSON.stringify(o));
 async function loadServerConfig(report) {
-  try { const r = await fetch('config.json', { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); S.config = { ...DEFAULT_CONFIG, ...(await r.json()) }; report && report(L().s.loaded, 'ok'); }
-  catch (e) { S.config = S.config || JSON.parse(JSON.stringify(DEFAULT_CONFIG)); report && report(L().s.loadFail, 'err'); }
+  let server = null;
+  try { const r = await fetch('config.json', { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); server = { ...DEFAULT_CONFIG, ...(await r.json()) }; report && report(L().s.loaded, 'ok'); }
+  catch (e) { report && report(L().s.loadFail, 'err'); }
+  S.server = server || clone(DEFAULT_CONFIG);
+  const draft = store.get('edvr.dash.draft', null);
+  S.config = draft && typeof draft === 'object' ? { ...DEFAULT_CONFIG, ...draft } : clone(S.server);
+  S.config.scenarios ||= {};
+  updatePubBar();
+}
+let draftTimer = 0;
+function saveDraft() { clearTimeout(draftTimer); draftTimer = setTimeout(() => { store.set('edvr.dash.draft', S.config); }, 200); S.downloaded = false; updatePubBar(); }
+const isDirty = () => !!(S.server && S.config) && JSON.stringify(cleanConfig(S.config)) !== JSON.stringify(cleanConfig(S.server));
+async function discardDraft() {
+  if (!confirm(L().pub.discardQ)) return;
+  S.config = clone(S.server); S.config.scenarios ||= {};
+  try { localStorage.removeItem('edvr.dash.draft'); } catch (e) { /* blocked */ }
+  await photoDB.clear().catch(() => {}); S.photos = {}; S.downloaded = false;
+  render();
 }
 // "m:ss", or a plain number of minutes
 const parseMS = (v) => { const m = String(v).trim().match(/^(\d+)(?::(\d{1,2}))?$/); return m ? Number(m[1]) * 60 + (m[2] != null ? Number(m[2]) : 0) : null; };
+const r2 = (v) => Math.round(Number(v) * 100) / 100;
+function cleanRoom(r) {
+  if (!r || !r.photo) return undefined;
+  const o = { ...ROOM_DEF, ...r };
+  for (const k of ['turn', 'height', 'size', 'x', 'z', 'brightness']) o[k] = r2(o[k]);
+  return Object.fromEntries(Object.keys(ROOM_DEF).map((k) => [k, o[k]]));
+}
 function cleanConfig(c) {
   const out = JSON.parse(JSON.stringify(c));
+  const room = cleanRoom(out.room); if (room) out.room = room; else delete out.room;
   for (const [id, sc] of Object.entries(out.scenarios || {})) {
     if (sc.deadlines && !Object.keys(sc.deadlines).length) delete sc.deadlines;
     if (sc.enabled !== false) delete sc.enabled;
     if (!sc.minutes) delete sc.minutes;
+    const sr = cleanRoom(sc.room); if (sr) sc.room = sr; else delete sc.room;
     if (!Object.keys(sc).length) delete out.scenarios[id];
   }
   return out;
 }
+
 function viewSettings() {
   const Sx = L().s;
   if (!S.config) { loadServerConfig().then(renderView); return [h('div', { class: 'card' }, '…')]; }
@@ -501,7 +600,7 @@ function viewSettings() {
   const status = h('div', { class: 'status' });
   const report = (msg, cls) => { status.textContent = msg; status.className = `status ${cls || ''}`; };
   const pre = h('pre', { class: 'code' });
-  const refresh = () => { pre.textContent = JSON.stringify(cleanConfig(c), null, 2); };
+  const refresh = () => { pre.textContent = JSON.stringify(cleanConfig(c), null, 2); saveDraft(); };
   const text = (key, type = 'text', ph = '') => h('input', { type, value: c[key] ?? '', placeholder: ph, oninput: (e) => { c[key] = e.target.value.trim(); refresh(); } });
   const check = (key) => h('input', { type: 'checkbox', checked: !!c[key], onchange: (e) => { c[key] = e.target.checked; refresh(); } });
   const general = h('div', { class: 'form' },
@@ -520,9 +619,16 @@ function viewSettings() {
   const scBlocks = SCENARIOS.map((sc) => {
     const cfg = (c.scenarios[sc.id] ||= {});
     const dl = (cfg.deadlines ||= {});
+    const nChanged = Object.keys(dl).length;
+    const meta = h('span', { class: 'scmeta' },
+      cfg.room && cfg.room.photo ? h('span', { class: 'pill' }, Sx.ownRoom) : null,
+      nChanged ? h('span', { class: 'pill' }, Sx.changed(nChanged)) : null,
+      h('button', { class: 'linkbtn', onclick: (e) => { e.preventDefault(); e.stopPropagation(); S.roomTarget = sc.id; go('room'); } }, Sx.roomLink));
     return h('details', { class: 'sc-block' },
-      h('summary', {}, h('input', { type: 'checkbox', checked: cfg.enabled !== false, onclick: (e) => e.stopPropagation(), onchange: (e) => { cfg.enabled = e.target.checked; refresh(); }, 'aria-label': Sx.enabled }), tx(sc.title),
-        h('span', { class: 'muted', style: { fontWeight: 400 } }, `· ${Sx.minutes}:`), h('input', { type: 'number', min: 3, max: 60, value: cfg.minutes || sc.minutes, onclick: (e) => e.stopPropagation(), onchange: (e) => { const v = Number(e.target.value); cfg.minutes = v && v !== sc.minutes ? v : undefined; refresh(); } })),
+      h('summary', {}, h('input', { type: 'checkbox', checked: cfg.enabled !== false, onclick: (e) => e.stopPropagation(), onchange: (e) => { cfg.enabled = e.target.checked; refresh(); }, 'aria-label': Sx.enabled }),
+        h('span', { class: 'sctitle' }, tx(sc.title)),
+        h('span', { class: 'muted scmin' }, `${Sx.minutes}:`), h('input', { type: 'number', min: 3, max: 60, value: cfg.minutes || sc.minutes, 'aria-label': Sx.minutes, onclick: (e) => e.stopPropagation(), onchange: (e) => { const v = Number(e.target.value); cfg.minutes = v && v !== sc.minutes ? v : undefined; refresh(); } }),
+        meta),
       simpleTable([{ label: L().it.action }, { label: L().it.domain }, { label: Sx.deadline }, { label: '' }],
         sc.expected.map((it) => {
           if (it.by >= 3600) return [h('span', {}, tx(it.label), it.critical ? h('span', { class: 'crit' }, L().it.critical) : null), T(`dom.${it.domain}`), '—', ''];
@@ -530,14 +636,202 @@ function viewSettings() {
           return [h('span', {}, tx(it.label), it.critical ? h('span', { class: 'crit' }, L().it.critical) : null), T(`dom.${it.domain}`), inp, h('button', { class: 'linkbtn', onclick: () => { delete dl[it.id]; inp.value = fmtSec(it.by); refresh(); } }, Sx.reset)];
         })));
   });
-  refresh();
-  const download = () => { const blob = new Blob([JSON.stringify(cleanConfig(c), null, 2) + '\n'], { type: 'application/json' }); const a = h('a', { href: URL.createObjectURL(blob), download: 'config.json' }); document.body.append(a); a.click(); a.remove(); };
-  return [h('div', { class: 'card settings' },
-    h('p', { class: 'desc', style: { fontSize: '13.5px' } }, Sx.intro),
-    h('div', { class: 'toolbar' }, h('button', { class: 'btn', onclick: async () => { await loadServerConfig(report); renderView(); } }, Sx.load), h('button', { class: 'btn primary', onclick: download }, Sx.download), h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); report(Sx.copied, 'ok'); } catch (e) { report(String(e), 'err'); } } }, Sx.copy)), status,
-    h('h3', {}, Sx.general), general,
-    h('h3', {}, Sx.scen), ...scBlocks,
-    h('h3', {}, Sx.preview), pre)];
+  pre.textContent = JSON.stringify(cleanConfig(c), null, 2);
+  return [
+    h('p', { class: 'muted', style: { marginTop: 0 } }, Sx.intro),
+    h('div', { class: 'grid g-set' },
+      h('div', { class: 'card settings' }, h('h2', {}, Sx.general), general),
+      h('div', { class: 'card settings' }, h('h2', {}, Sx.scen), h('p', { class: 'desc' }, Sx.scenH), ...scBlocks)),
+    h('details', { class: 'card adv' }, h('summary', {}, Sx.adv),
+      h('div', { class: 'toolbar' },
+        h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(pre.textContent); report(Sx.copied, 'ok'); } catch (e) { report(String(e), 'err'); } } }, Sx.copy),
+        h('button', { class: 'btn', onclick: discardDraft }, Sx.reload)), status, pre),
+  ];
+}
+
+// ---------------------------------------------------------------- 360° photos (kept in this browser until published)
+const photoDB = (() => {
+  let dbp = null;
+  const open = () => (dbp ||= new Promise((res, rej) => { const r = indexedDB.open('edvr-dash', 1); r.onupgradeneeded = () => r.result.createObjectStore('photos'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const run = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('photos', mode); const req = fn(t.objectStore('photos')); t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error); }); };
+  return {
+    get: (k) => run('readonly', (st) => st.get(k)), set: (k, v) => run('readwrite', (st) => st.put(v, k)), del: (k) => run('readwrite', (st) => st.delete(k)),
+    clear: () => run('readwrite', (st) => st.clear()), keys: () => run('readonly', (st) => st.getAllKeys()),
+  };
+})();
+S.photos = {};
+S.roomTarget = 'all';
+async function loadPhotos() {
+  try { for (const k of await photoDB.keys()) S.photos[k] = await photoDB.get(k); } catch (e) { /* private mode: photos last for this visit only */ }
+}
+const photoPath = (target) => `assets/backdrops/${target === 'all' ? 'room' : target}.jpg`;
+const ownRoom = (target) => (target === 'all' ? S.config.room : S.config.scenarios?.[target]?.room) || null;
+const roomFor = (target) => (target === 'all' ? (S.config.room ||= { ...ROOM_DEF }) : ((S.config.scenarios[target] ||= {}).room ||= { ...ROOM_DEF }));
+// the room a target actually shows: a scenario's own photo, else the room for all scenarios
+const effective = (target) => { const own = ownRoom(target); return target !== 'all' && !(own && own.photo) ? 'all' : target; };
+
+async function processPhoto(file, maxW) {
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch (e) { throw new Error(L().r.loadFail); }
+  const w = bmp.width, hh = bmp.height, ratio = w / hh;
+  if (ratio < 1.8 || ratio > 2.2) { bmp.close && bmp.close(); throw new Error(L().r.not360(ratio.toFixed(2))); }
+  const outW = Math.min(maxW, w - (w % 2)), outH = outW / 2;
+  const cv = document.createElement('canvas'); cv.width = outW; cv.height = outH;
+  const ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bmp, 0, 0, outW, outH); bmp.close && bmp.close();
+  const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.9));
+  return { blob, name: file.name || 'photo.jpg', w: outW, h: outH, srcW: w, srcH: hh, ratio, at: Date.now() };
+}
+
+function viewRoom() {
+  const R = L().r;
+  if (!S.config) { loadServerConfig().then(renderView); return [h('div', { class: 'card' }, '…')]; }
+  if (!S.photosLoaded) return [h('div', { class: 'card' }, '…')];   // boot re-renders once the saved photos are read
+  if (S.roomTarget !== 'all' && !SCENARIO[S.roomTarget]) S.roomTarget = 'all';
+
+  // live preview: the simulator in an iframe, driven by postMessage
+  const frame = h('iframe', { class: 'preview', title: R.preview, src: `index.html?preview=room&lang=${getLang()}`, allow: 'fullscreen' });
+  const pstatus = h('div', { class: 'status' }, R.loading);
+  let ready = false, sendQueued = false;
+  const send = () => {
+    if (!ready || sendQueued) return; sendQueued = true;
+    requestAnimationFrame(() => {
+      sendQueued = false;
+      const t = effective(S.roomTarget), room = { ...ROOM_DEF, ...(ownRoom(t) || {}) }, rec = S.photos[t];
+      const ref = rec ? `blob:${t}:${rec.at}` : room.photo || '';
+      frame.contentWindow.postMessage({ type: 'edvr:room', room, photo: rec ? rec.blob : null, ref }, location.origin);
+      pstatus.textContent = room.photo && room.mode !== 'off' ? R.showing : R.off; pstatus.className = 'status';
+    });
+  };
+  if (S.roomListener) window.removeEventListener('message', S.roomListener);
+  S.roomListener = (e) => {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow || !e.data) return;
+    if (e.data.type === 'edvr:ready') { ready = true; send(); }
+    if (e.data.type === 'edvr:room-error') { pstatus.textContent = R.previewErr(e.data.message); pstatus.className = 'status err'; }
+  };
+  window.addEventListener('message', S.roomListener);
+
+  const controls = h('div', { class: 'roomctl' });
+  const changed = () => { saveDraft(); send(); };
+  const renderControls = () => {
+    const t = S.roomTarget, hasOwn = t === 'all' || !!ownRoom(t);
+    const nodes = [];
+    // applies to
+    nodes.push(h('div', { class: 'card' },
+      h('label', { class: 'field' }, h('span', {}, R.target),
+        h('select', { onchange: (e) => { S.roomTarget = e.target.value; renderControls(); send(); } },
+          h('option', { value: 'all', selected: t === 'all' }, R.all),
+          SCENARIOS.map((sc) => { const o = ownRoom(sc.id); return h('option', { value: sc.id, selected: t === sc.id }, `${tx(sc.title)}${o && o.photo ? ` · ${R.own}` : ''}`); }))),
+      !hasOwn ? h('p', { class: 'desc', style: { margin: '10px 0 0' } }, R.inherits, ' ', h('button', { class: 'linkbtn', onclick: () => { const base = { ...ROOM_DEF, ...(S.config.room || {}) }; base.photo = ''; base.mode = 'off'; (S.config.scenarios[t] ||= {}).room = base; renderControls(); changed(); } }, R.makeOwn)) : null,
+      t !== 'all' && hasOwn ? h('p', { class: 'desc', style: { margin: '10px 0 0' } }, h('button', { class: 'linkbtn', onclick: async () => { delete S.config.scenarios[t].room; delete S.photos[t]; await photoDB.del(t).catch(() => {}); renderControls(); changed(); } }, R.removeOwn)) : null));
+    controls.replaceChildren(...nodes, hasOwn ? roomDetails(t, false) : roomDetails('all', true));
+  };
+
+  // the photo, mode and alignment for one target
+  function roomDetails(t, readOnly) {
+    const room = roomFor(t), rec = S.photos[t];
+    const wrap = h('div', { class: readOnly ? 'ro' : '' });
+    if (readOnly && !room.photo) { wrap.append(h('p', { class: 'hint' }, R.off)); return wrap; }
+    // photo
+    const fileIn = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) takeFile(f); } });
+    const note = h('div', { class: 'status' });
+    const takeFile = async (f) => {
+      note.textContent = R.working; note.className = 'status';
+      try {
+        const p = await processPhoto(f, prefs.photoQ === 8192 ? 8192 : 4096);
+        await photoDB.set(t, p).catch(() => {}); S.photos[t] = p;
+        room.photo = photoPath(t); if (room.mode === 'off') room.mode = 'room';
+        renderControls(); changed();
+      } catch (err) { note.textContent = err.message || String(err); note.className = 'status err'; }
+    };
+    const checks = [];
+    if (rec) {
+      const rr = rec.ratio;
+      checks.push(h('li', { class: Math.abs(rr - 2) < 0.02 ? 'ok' : 'warn' }, Math.abs(rr - 2) < 0.02 ? R.ok360 : R.near360(rr.toFixed(2))));
+      if (rec.srcW < 4000) checks.push(h('li', { class: 'warn' }, R.lowRes(rec.srcW)));
+      checks.push(h('li', { class: 'ok' }, R.saved(rec.w, rec.h, (rec.blob.size / 1048576).toFixed(1))));
+      checks.push(h('li', { class: 'info' }, R.notOnSite));
+    } else if (room.photo) checks.push(h('li', { class: 'info' }, `${R.onSite} (${room.photo})`));
+    const thumbSrc = rec ? URL.createObjectURL(rec.blob) : room.photo || null;
+    const drop = h('div', { class: 'drop', tabindex: '0', role: 'button', onclick: () => !readOnly && fileIn.click(), onkeydown: (e) => { if (!readOnly && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fileIn.click(); } },
+      ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
+      ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); if (!readOnly && e.dataTransfer.files[0]) takeFile(e.dataTransfer.files[0]); } },
+      thumbSrc ? h('img', { src: thumbSrc, alt: '', onerror: (e) => { e.target.remove(); } }) : null,
+      h('div', { class: 'droptext' }, thumbSrc ? (rec ? rec.name : room.photo) : R.drop, readOnly ? null : h('span', { class: 'btn' }, thumbSrc ? R.replace : R.choose)));
+    const url = h('input', { type: 'text', placeholder: 'assets/backdrops/ward.jpg', value: !rec && room.photo ? room.photo : '' });
+    const useUrl = async () => { const v = url.value.trim(); if (!v) return; delete S.photos[t]; await photoDB.del(t).catch(() => {}); room.photo = v; if (room.mode === 'off') room.mode = 'room'; renderControls(); changed(); };
+    wrap.append(h('div', { class: 'card' }, h('h2', {}, R.photo), drop, fileIn, note,
+      checks.length ? h('ul', { class: 'checks' }, checks) : null,
+      readOnly ? null : h('div', { class: 'toolbar' },
+        h('button', { class: 'linkbtn', onclick: async () => { delete S.photos[t]; await photoDB.del(t).catch(() => {}); room.photo = 'assets/backdrops/test-room.jpg'; if (room.mode === 'off') room.mode = 'room'; renderControls(); changed(); } }, R.test),
+        room.photo ? h('button', { class: 'linkbtn danger', onclick: async () => { delete S.photos[t]; await photoDB.del(t).catch(() => {}); room.photo = ''; room.mode = 'off'; renderControls(); changed(); } }, R.remove) : null),
+      readOnly ? null : h('details', { class: 'more' }, h('summary', {}, `${R.url} · ${R.quality}`),
+        h('div', { class: 'row2' }, url, h('button', { class: 'btn', onclick: useUrl }, R.use)), h('p', { class: 'hint' }, R.urlH),
+        h('label', { class: 'field' }, h('span', {}, R.quality), h('select', { onchange: (e) => { prefs.photoQ = Number(e.target.value); savePrefs(); } },
+          h('option', { value: 4096, selected: prefs.photoQ !== 8192 }, R.q4), h('option', { value: 8192, selected: prefs.photoQ === 8192 }, R.q8))),
+        h('p', { class: 'hint' }, R.qH))));
+    if (!room.photo) { wrap.append(h('p', { class: 'hint rights' }, R.rights)); return wrap; }
+    // where it goes
+    const modes = [['off', R.mOff, R.mOffD], ['outside', R.mOutside, R.mOutsideD], ['room', R.mRoom, R.mRoomD]];
+    const toggles = h('div', { class: 'toggles', hidden: room.mode !== 'room' },
+      h('label', {}, h('input', { type: 'checkbox', checked: room.wallKit !== false, disabled: readOnly, onchange: (e) => { room.wallKit = e.target.checked; changed(); } }), R.wallKit),
+      h('label', {}, h('input', { type: 'checkbox', checked: room.lightFromPhoto !== false, disabled: readOnly, onchange: (e) => { room.lightFromPhoto = e.target.checked; changed(); } }), R.light));
+    const modeEls = modes.map(([v, label, d]) => h('label', { class: `modeopt${room.mode === v ? ' on' : ''}` },
+      h('input', { type: 'radio', name: `mode-${t}`, value: v, checked: room.mode === v, disabled: readOnly, onchange: () => { room.mode = v; modeEls.forEach((el) => el.classList.toggle('on', el.querySelector('input').value === v)); toggles.hidden = v !== 'room'; changed(); } }),
+      h('span', {}, h('b', {}, label), h('small', {}, d))));
+    wrap.append(h('div', { class: 'card' }, h('h2', {}, R.where), h('div', { class: 'modes' }, modeEls), toggles));
+    // line it up
+    const slider = (key, label, min, max, step, unit, fmt = (v) => v) => {
+      const out = h('output', {}, `${fmt(room[key] ?? ROOM_DEF[key])}${unit}`);
+      const inp = h('input', { type: 'range', min, max, step, value: room[key] ?? ROOM_DEF[key], disabled: readOnly, 'aria-label': label,
+        oninput: (e) => { room[key] = Number(e.target.value); out.textContent = `${fmt(room[key])}${unit}`; changed(); } });
+      const reset = h('button', { class: 'linkbtn', disabled: readOnly, onclick: () => { room[key] = ROOM_DEF[key]; inp.value = ROOM_DEF[key]; out.textContent = `${fmt(ROOM_DEF[key])}${unit}`; changed(); } }, R.reset);
+      return h('div', { class: 'slider' }, h('label', {}, label), out, inp, reset);
+    };
+    const f2 = (v) => Number(v).toFixed(2), f0 = (v) => Math.round(v);
+    wrap.append(h('div', { class: 'card' }, h('h2', {}, R.align), h('p', { class: 'desc' }, R.alignH),
+      slider('turn', R.turn, -180, 180, 1, '°', f0), slider('height', R.height, 0.8, 2.4, 0.01, ' m', f2), slider('size', R.size, 4, 30, 0.5, ' m', (v) => Number(v).toFixed(1)),
+      slider('x', R.x, -3, 3, 0.05, ' m', f2), slider('z', R.z, -3, 3, 0.05, ' m', f2), slider('brightness', R.brightness, 0.4, 1.8, 0.02, '×', f2)));
+    wrap.append(h('p', { class: 'hint rights' }, R.rights));
+    return wrap;
+  }
+  renderControls();
+  const previewCard = h('div', { class: 'card previewcard' },
+    h('h2', {}, h('span', { class: 'grow' }, R.preview), h('button', { class: 'btn', onclick: () => frame.contentWindow.postMessage({ type: 'edvr:view' }, location.origin) }, R.resetView)),
+    h('div', { class: 'framewrap' }, frame), pstatus, h('p', { class: 'hint' }, R.previewH));
+  return [h('p', { class: 'muted', style: { marginTop: 0 } }, R.intro), h('div', { class: 'roomgrid' }, controls, previewCard)];
+}
+
+// ---------------------------------------------------------------- publish bar (draft → site)
+async function downloadUpdate(withPhotos) {
+  const cfg = cleanConfig(S.config);
+  const files = { 'config.json': strToU8(JSON.stringify(cfg, null, 2) + '\n') };
+  if (withPhotos) {
+    const used = [['all', cfg.room], ...Object.entries(cfg.scenarios || {}).map(([id, sc]) => [id, sc.room])];
+    for (const [t, room] of used) {
+      const rec = S.photos[t];
+      if (room && rec && room.photo) files[room.photo.replace(/^\.?\//, '')] = [new Uint8Array(await rec.blob.arrayBuffer()), { level: 0 }];
+    }
+  }
+  const onlyConfig = Object.keys(files).length === 1;
+  const blob = onlyConfig ? new Blob([files['config.json']], { type: 'application/json' }) : new Blob([zipSync(files)], { type: 'application/zip' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: onlyConfig ? 'config.json' : `ed-vr-site-update-${new Date().toISOString().slice(0, 10)}.zip` });
+  document.body.append(a); a.click(); a.remove();
+  S.downloaded = true; updatePubBar();
+}
+function updatePubBar() {
+  const bar = document.getElementById('pubbar'); if (!bar) return;
+  const show = isDirty() && ['settings', 'room'].includes(S.tab);
+  bar.hidden = !show; document.body.classList.toggle('has-pubbar', show);
+  if (!show) return;
+  const P = L().pub;
+  const hasPhotos = Object.keys(S.photos || {}).length > 0;
+  bar.replaceChildren(h('div', { class: 'pubin' },
+    h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { class: 'msg' }, S.downloaded ? P.after : P.dirty),
+    h('details', { class: 'how' }, h('summary', {}, P.how), h('ol', {}, P.steps.map((x) => h('li', {}, x))), h('p', { class: 'hint' }, P.git)),
+    h('span', { class: 'grow' }),
+    h('button', { class: 'linkbtn', onclick: discardDraft }, P.discard),
+    hasPhotos ? h('button', { class: 'btn', onclick: () => downloadUpdate(false) }, P.cfg) : null,
+    h('button', { class: 'btn primary', onclick: () => downloadUpdate(true) }, hasPhotos ? P.zip : L().s.download)));
 }
 
 // ---------------------------------------------------------------- data sources
@@ -703,6 +997,7 @@ let savedLang = null; try { savedLang = localStorage.getItem('edvr.lang'); } cat
 setLang(q.get('lang') || prefs.lang || savedLang || ((navigator.language || '').startsWith('it') ? 'it' : 'en'));
 if (q.has('demo') && !S.records.length) addRecords(demoCohort(), 'demo');
 if (!TABS.includes(S.tab)) S.tab = 'overview';
-loadServerConfig().then(() => renderShell());
+loadServerConfig().then(() => { renderShell(); if (SETUP_TABS.includes(S.tab)) renderView(); updatePubBar(); });
+loadPhotos().then(() => { S.photosLoaded = true; if (S.tab === 'room') renderView(); updatePubBar(); });
 render();
 window.__dash = S;

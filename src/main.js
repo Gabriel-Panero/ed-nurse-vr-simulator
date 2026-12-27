@@ -7,6 +7,7 @@ import { buildEnvironment } from './world/environment.js';
 import { optimizeStatic } from './world/optimize.js';
 import { SPAWN, spawnYaw, placeWow } from './world/layout.js';
 import { applyBake } from './world/bake.js';
+import { Backdrop } from './world/backdrop.js';
 import { PatientMonitor } from './world/monitor.js';
 import { drawECG12 } from './world/ecg12.js';
 import { Patient } from './patient/patient.js';
@@ -31,6 +32,8 @@ const IS_QUEST2 = /Quest 2/.test(UA);
 // quality: low = Quest 2 (default on that headset), default = Quest 3/3S, ultra = Quest 3/Pro sharper text
 const QUALITY = params.get('quality') || (IS_QUEST2 ? 'low' : 'default');
 const LOW = QUALITY === 'low';
+// ?preview=room: the dashboard's live room preview (desktop view, settings sent by postMessage)
+const PREVIEW = params.get('preview') === 'room';
 
 // ------------------------------------------------------------------ config (optional config.json next to index.html)
 const DEFAULT_CONFIG = { institution: '', cohort: '', resultsEndpoint: '', resultsKey: '', aiRelay: '', defaultLang: '', requireLearnerId: false, coach: true, speed: 1, voice: true, scenarios: {} };
@@ -205,6 +208,12 @@ function openEcg() {
 }
 
 const scCfg = (id) => app.config.scenarios?.[id] || {};
+// 360° photo room: a scenario's own room, else the room for all scenarios, else the modelled cubicle
+const roomCfg = (id) => (id && scCfg(id).room) || app.config.room || null;
+async function applyRoom(id) {
+  if (!app.backdrop || PREVIEW) return;
+  try { await app.backdrop.apply(roomCfg(id)); } catch (e) { console.warn('[room]', e.message || e); }
+}
 function newSession(sc) {
   if (app.session) app.session.disposed = true;
   aiClose();
@@ -224,6 +233,7 @@ app.act = {
   selectScenario: async (id) => {
     const sc = SCENARIO[id]; app.scenario = sc;
     resetBedside();
+    applyRoom(id);
     const v = app.variant[id] || 0;
     await ensureAvatar(sc.avatars[v % sc.avatars.length].id);
     newSession(sc);
@@ -243,7 +253,7 @@ app.act = {
   answerNews: (v, correct) => { app.session.answerNews(v, correct); panel.invalidate(); },
   revealEcg: () => { const m = app.modal; if (m && m.type === 'ecg') { m.reveal = true; m.draw(true); panel.invalidate(); } },
   retry: () => app.act.selectScenario(app.scenario.id),
-  menu: () => { speech.cancel(); aiClose(); app.state = 'menu'; if (app.session) app.session.disposed = true; app.session = null; app.modal = null; resetBedside(); panel.invalidate(); },
+  menu: () => { speech.cancel(); aiClose(); app.state = 'menu'; if (app.session) app.session.disposed = true; app.session = null; app.modal = null; resetBedside(); applyRoom(null); panel.invalidate(); },
   toggle: (k) => {
     const s = app.settings;
     if (k === 'speed') s.speed = s.speed === 1 ? 2 : 1;
@@ -419,10 +429,36 @@ renderer.setAnimationLoop(frame);
       if (app.bake) renderer.toneMappingExposure = (LOW ? 1.04 : 1.0) * (app.bake.meta.exposure || 1);
     } catch (e) { console.warn('[bake] not applied', e); }
   }
+  // after the bake, so the baked room is what the backdrop hides parts of
+  app.backdrop = new Backdrop({ scene, renderer, env, low: LOW });
+  await applyRoom(null);
   const firstEnabled = SCENARIOS.find((s) => app.act.enabled(s.id)) || SCENARIOS[0];
   await ensureAvatar(firstEnabled.avatars[0].id);
   window.__ready = true;
+  if (PREVIEW) toDashboard({ type: 'edvr:ready' });
 })();
 
+// ------------------------------------------------------------------ live room preview for the dashboard
+function toDashboard(msg) { try { if (window.parent !== window) window.parent.postMessage(msg, location.origin); } catch (e) { /* not embedded */ } }
+if (PREVIEW) {
+  document.getElementById('overlay').classList.add('hidden');
+  document.body.classList.add('preview');
+  panel.mesh.visible = false;               // keep the view clear for lining up the room
+  let previewRef = null;
+  window.addEventListener('message', async (e) => {
+    if (e.origin !== location.origin || !e.data || typeof e.data !== 'object') return;
+    const d = e.data, B = app.backdrop;
+    if (d.type === 'edvr:view') { respawn(); return; }
+    if (d.type !== 'edvr:room' || !B) return;
+    // d.room: settings; d.photo: an uploaded photo (Blob) not yet on the site; d.ref changes when the photo changes
+    const room = { ...d.room, photo: d.photo ? '' : d.room.photo, _blob: d.photo || undefined };
+    const ref = d.ref || room.photo || '';
+    try {
+      if (ref !== previewRef || !B.mesh) { previewRef = ref; await B.apply(room); } else B.update(room);
+      toDashboard({ type: 'edvr:room-ok', ref, active: B.active });
+    } catch (err) { previewRef = null; toDashboard({ type: 'edvr:room-error', ref, message: String(err.message || err) }); }
+  });
+}
+
 // test hooks for automated checks
-window.__app = app; window.__three = { renderer, scene, camera, rig, patient, env, monitor, input, THREE };
+window.__app = app; window.__three = { renderer, scene, camera, rig, patient, env, monitor, input, THREE, get backdrop() { return app.backdrop; } };
