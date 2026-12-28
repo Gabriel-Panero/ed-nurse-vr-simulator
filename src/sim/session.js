@@ -57,7 +57,7 @@ export class Session {
   cough(n) { this.hooks.onCough && this.hooks.onCough(n); }
   // a staging cue for the app (people arriving or leaving)
   cue(name) { if (!this.disposed) this.hooks.onCue && this.hooks.onCue(name); }
-  devices() { this.hooks.onDevices && this.hooks.onDevices({ monitor: this.flags.monitor, o2: this.flags.nebUntil > this.t ? 'neb' : this.flags.o2, iv: this.flags.iv, fluids: !!this.flags.fluidsRunning }); }
+  devices() { this.hooks.onDevices && this.hooks.onDevices({ monitor: this.flags.monitor, o2: this.flags.nebUntil > this.t ? 'neb' : this.flags.o2, iv: this.flags.iv, fluids: !!this.flags.fluidsRunning, pads: !!this.flags.pads, undressed: this.flags.undressed != null }); }
 
   // ------------------------------------------------------------- actions
   canDo(id) {
@@ -66,6 +66,9 @@ export class Session {
     if (this.busy) return { ok: false, why: t('why.busy'), busy: true };
     if (id === 'handover_cath' && this.flags.cathTeam == null) return { ok: false, why: t('why.cathTeam') };
     if (id.startsWith('pos_') && this.position === id.slice(4)) return { ok: false, why: t('why.already') };
+    // electrodes and pads go on bare skin: in a case with undressing, ask him to undress first
+    if (this.sc.undress && ['monitor', 'ecg12', 'pads'].includes(id) && this.flags.undressed == null) return { ok: false, why: t('why.dressed') };
+    if (id === 'undress' && this.flags.undressed != null) return { ok: false, why: t('why.undressed') };
     if (id === 'handover_cath' && this.flags.departed != null) return { ok: false, why: t('why.departed') };
     if (a.needs === 'iv' && !this.flags.iv) return { ok: false, why: t('why.iv') };
     if (a.needs === 'monitor' && !this.flags.monitor) return { ok: false, why: t('why.monitor') };
@@ -185,7 +188,8 @@ export class Session {
         const msg = sc.fluids ? sc.fluids(this) : (this.phys.addEffect({ param: 'sbp', delta: 4, tau: 300 }), t('s.fluids'));
         this.finding(msg); break;
       }
-      case 'pads': f.pads = this.t; this.finding(t('s.pads')); break;
+      case 'pads': f.pads = this.t; this.devices(); this.finding(t('s.pads')); break;
+      case 'undress': f.undressed = this.t; this.devices(); this.finding(t('s.undress')); if (this.sc.onUndress) this.sc.onUndress(this); break;
       case 'tryptase': this.finding(t('s.tryptase')); break;
       case 'call_doctor': this._escalate('doctor'); break;
       case 'call_nic': this._escalate('nic'); break;

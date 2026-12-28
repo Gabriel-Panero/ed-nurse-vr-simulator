@@ -5,7 +5,24 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
-**Version 6 (Cuneo MVP, current)** makes Roberto behave like a person:
+**Version 7 (Cuneo MVP, current)** lets the nurse undress Roberto:
+* **Ask him to undress** (point at his face, then *Ask him to undress*). He works at his shirt buttons with both hands while you help. Then the view dips to black for a moment, and he is in his underwear with a hospital sheet over him from the waist down. His chest is exposed for electrodes and pads, and his dignity is kept.
+* **Undressing comes first.** Monitoring, the 12-lead ECG and pads go on bare skin. Until he is undressed, the menu says his clothes are in the way.
+* **On the bare chest:**
+  * monitor electrodes in IEC colours, with leads to a junction on his left side
+  * defibrillator pads (right infraclavicular and apex), wired to the defibrillator
+  * the blood pressure cuff sized to the bare arm
+* **The sheet** drapes over his real knees and toes, follows a raised knee and hangs over the trolley edges.
+* **The undressed body** is the free **MakeHuman** base body (CC0), built offline (`tools/bare-body/`):
+  * shaped as a 58-year-old man, average build, a little heavy
+  * fitted joint by joint to Roberto's skeleton and weighted to his bones
+  * his own head and expressions stay on top; the body's neck narrows just inside his head's neck and takes the head's bone weights at the join, so there is no seam when he turns
+  * the skin is painted procedurally to match his neck and hands: pores, redder knees and elbows, areolae, a little grey chest hair and navy briefs
+  * the clinical skin signs (pallor, sweat) reach the torso
+  * the arms keep clear of the slimmer bare body too, because the body volumes switch with it
+* Only Roberto (variant 1) has the undressed body for now. With the other variant, undressing is recorded but he stays dressed.
+
+**Version 6** made Roberto behave like a person:
 * **A behaviour AI runs in the background on the headset** (`src/patient/mind.js`), with no internet needed. It perceives the bay:
   * where you are and what you are looking at
   * who is talking or walking in
@@ -359,6 +376,7 @@ src/world/ecg12.js         12-lead ECG generator
 src/patient/patient.js     avatar loading, seated pose/IK, breathing, gaze, face, devices
 src/patient/mind.js        behaviour AI: attention, self-touch, comfort moves, unprompted speech, co-speech gestures
 src/patient/body.js        torso and thigh volumes measured from the avatar, so the arms stay outside the body
+tools/bare-body/           offline build of the undressed body (MakeHuman CC0 fitted to the avatar)
 src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat, subsurface, scrubs)
 src/patient/colleague.js   staff at the bedside (triage nurse, cath lab nurse): pose, gaze, lip-sync, walking
 src/patient/cable.js       drooping cables and tubing
@@ -419,5 +437,6 @@ The physiology model is deliberately simplified.
 ## Licences
 * three.js: MIT (`vendor/three/LICENSE`)
 * Microsoft Rocketbox avatars: MIT, © 2020 Microsoft (`assets/patients/LICENSE-Rocketbox.txt`)
+* Undressed body: built from the MakeHuman base mesh, targets, skeleton and weights, CC0 (`tools/bare-body/`)
 * xatlas (lightmap UV unwrapping, used by the bake tool only): MIT (`tools/bake/third_party/xatlas/LICENSE`)
 * Simulator source code: written for this project; add the licence you prefer.

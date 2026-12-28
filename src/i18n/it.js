@@ -156,7 +156,8 @@ export default {
   's.departed': "{first} parte per l'emodinamica con l'équipe. La tua parte del suo percorso è conclusa.",
   'out.transfer': "Consegnato all'emodinamica",
   'deb.journey': 'Percorso', 'deb.journeyTitle': 'Il percorso del paziente', 'deb.notReached': 'non raggiunto', 'deb.target': 'obiettivo {t}',
-  'why.already': 'È già in questa posizione',
+  'why.already': 'È già in questa posizione', 'why.dressed': 'I vestiti sono d\'intralcio: chiedigli prima di spogliarsi', 'why.undressed': 'È già svestito',
+  's.undress': 'Roberto si spoglia fino alle mutande con il tuo aiuto. Lo copri con un lenzuolo dalla vita in giù: torace scoperto per elettrodi e piastre, dignità rispettata.',
   's.pos_sit': 'Schienale alzato: {first} è seduto.', 's.pos_semi': 'Schienale a 45°: {first} è semiseduto.', 's.pos_flat': 'Schienale abbassato: {first} è supino.',
   // interazione nella stanza (senza schermo)
   'w.hintXR': 'Punta e premi il grilletto', 'w.hintDesk': 'Clicca',

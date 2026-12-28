@@ -156,7 +156,8 @@ export default {
   's.departed': '{first} leaves for the cath lab with the team. Your part of his journey is complete.',
   'out.transfer': 'Handed over to the cath lab',
   'deb.journey': 'Journey', 'deb.journeyTitle': "The patient's journey", 'deb.notReached': 'not reached', 'deb.target': 'target {t}',
-  'why.already': 'Already in that position',
+  'why.already': 'Already in that position', 'why.dressed': 'His clothes are in the way: ask him to undress first', 'why.undressed': 'Already undressed',
+  's.undress': 'Roberto undresses to his underwear with your help. You cover him with a sheet from the waist down: chest exposed for electrodes and pads, dignity kept.',
   's.pos_sit': 'Backrest up: {first} is sitting up.', 's.pos_semi': 'Backrest at 45°: {first} is semi-reclined.', 's.pos_flat': 'Backrest down: {first} is lying flat.',
   // in-world interaction (no screen)
   'w.hintXR': 'Point and pull the trigger', 'w.hintDesk': 'Click',

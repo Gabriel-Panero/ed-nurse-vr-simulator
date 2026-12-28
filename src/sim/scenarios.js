@@ -275,6 +275,8 @@ const sepsis = {
 // Italian practice (ESC 2023 ACS guidance, Italian 5-code triage) in both languages.
 const stemi = {
   id: 'stemi', minutes: 15,
+  undress: true,     // the nurse asks him to undress before electrodes and pads go on
+  onUndress(S) { S.say(L("Of course... could you help me with the sleeves? It hurts to lift my arm.", "Certo... mi aiuta con le maniche? Mi fa male alzare il braccio.")); },
   startPosition: 'sit',   // instructor can change it (config.json scenarios.stemi.startPosition or ?pos=semi|flat)
   title: { en: 'Heart attack: triage to cath lab', it: 'Infarto: dal triage all\'emodinamica' },
   difficulty: { en: 'Intermediate', it: 'Intermedio' }, level: 2,

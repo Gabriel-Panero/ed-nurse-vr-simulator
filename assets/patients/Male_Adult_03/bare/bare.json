@@ -1,0 +1,54 @@
+{
+ "vertices": 10280,
+ "attributes": {
+  "position": {
+   "offset": 0,
+   "count": 30840,
+   "type": "float32",
+   "itemSize": 3
+  },
+  "normal": {
+   "offset": 123360,
+   "count": 30840,
+   "type": "float32",
+   "itemSize": 3
+  },
+  "uv": {
+   "offset": 246720,
+   "count": 20560,
+   "type": "float32",
+   "itemSize": 2
+  },
+  "skinIndex": {
+   "offset": 328960,
+   "count": 41120,
+   "type": "uint16",
+   "itemSize": 4
+  },
+  "skinWeight": {
+   "offset": 411200,
+   "count": 41120,
+   "type": "float32",
+   "itemSize": 4
+  },
+  "skinRegion": {
+   "offset": 575680,
+   "count": 10280,
+   "type": "float32",
+   "itemSize": 1
+  },
+  "sweatRegion": {
+   "offset": 616800,
+   "count": 10280,
+   "type": "float32",
+   "itemSize": 1
+  },
+  "index": {
+   "offset": 657920,
+   "count": 55608,
+   "type": "uint16",
+   "itemSize": 1
+  }
+ },
+ "license": "Body: MakeHuman base mesh and targets (CC0). Fitted, weighted and textured for this project."
+}

@@ -45,6 +45,7 @@ export const ACTIONS = [
   // --- interventions
   A('position', 'treat', ['Position of comfort', 'Sit upright / support'], ['Posizione di comfort', 'Semiseduto/a, sostegno'], 4),
   // trolley backrest (bed control): sitting up, semi-reclined 45°, lying flat
+  A('undress', 'ask', ['Ask him to undress', 'To his underwear for the ECG and examination; sheet over him'], ['Chiedigli di spogliarsi', 'In mutande per ECG ed esame; coprilo con un lenzuolo'], 30, { only: ['stemi'] }),
   A('pos_sit', 'treat', ['Sit him up', 'Backrest up'], ['Mettilo seduto', 'Schienale alzato'], 5, { only: ['stemi'] }),
   A('pos_semi', 'treat', ['Semi-reclined 45°', 'Position of comfort'], ['Semiseduto 45°', 'Posizione di comfort'], 5, { only: ['stemi'] }),
   A('pos_flat', 'treat', ['Lie him flat', 'Backrest down'], ['Mettilo supino', 'Schienale abbassato'], 5, { only: ['stemi'] }),

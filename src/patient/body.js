@@ -17,9 +17,9 @@ const SEGMENTS = [
 const BINS = 7;
 const _v = new THREE.Vector3(), _l = new THREE.Vector3();
 
-export function buildVolumes(patient) {
+export function buildVolumes(patient, mesh = null) {
   const b = patient.b;
-  const body = patient.meshes.find((m) => m.userData.role === 'body');
+  const body = mesh || patient.meshes.find((m) => m.userData.role === 'body');
   if (!body || !body.skeleton) return null;
   const names = body.skeleton.bones.map((bn) => bn.name.replace(/^Bip01_?/, ''));
   const segs = SEGMENTS.filter((s) => b[s.bone] && b[s.child]).map((s) => {

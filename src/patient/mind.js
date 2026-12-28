@@ -235,7 +235,7 @@ export class PatientMind {
     const B = [
       { id: 'wipe', u: s.sweat > 0.4 ? 0.45 * s.sweat : 0, cool: 28, dur: 2.4, go: (d) => this._gestOn(sideFree('R'), 'forehead', d) },
       { id: 'rubChest', u: (s.pain || 0) > 0.3 ? 0.45 * s.pain : 0, cool: 14, dur: rnd(3, 5), go: (d) => this._gestOn(sideFree('R'), 'rubChest', d) },
-      { id: 'collar', u: s.sweat > 0.5 ? 0.16 : 0, cool: 50, dur: 2.2, go: (d) => this._gestOn(sideFree('R'), 'collar', d) },
+      { id: 'collar', u: s.sweat > 0.5 && !P.undressed ? 0.16 : 0, cool: 50, dur: 2.2, go: (d) => this._gestOn(sideFree('R'), 'collar', d) },
       { id: 'mouth', u: (s.nausea || 0) > 0.4 ? 0.4 * s.nausea : 0, cool: 16, dur: 2.8, go: (d) => this._gestOn(sideFree('R'), 'mouth', d) },
       { id: 'rail', u: this.fear > 0.5 && freeL ? 0.3 * this.fear : 0, cool: 30, dur: rnd(5, 9), go: (d) => this._gestOn('L', 'rail', d) },
       { id: 'sheet', u: (s.pain || 0) > 0.4 ? 0.18 * s.pain : 0, cool: 30, dur: rnd(4, 6), go: (d) => this._gestOn(sideFree('L'), 'sheet', d) },

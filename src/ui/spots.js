@@ -42,7 +42,7 @@ export function buildSpots({ world, env, patient, colleague, receiver, app, act 
   const bone = (n) => (patient.loaded ? patient.b[n] : null);
   spot({ id: 'talk', size: 0.13, tagUp: 0.2, label: () => t('w.talk', { first: S() ? S().fname() : '' }), visible: () => running() && patient.loaded,
     follow: () => bone('Head'),
-    choices: () => ['introduce', 'id_check', 'q_feel', 'q_onset', 'q_pain', 'q_history', 'q_meds', 'q_allergy', 'q_reassure'].map((id) => choice(id)) });
+    choices: () => ['introduce', 'id_check', 'undress', 'q_feel', 'q_onset', 'q_pain', 'q_history', 'q_meds', 'q_allergy', 'q_reassure'].map((id) => choice(id)) });
   spot({ id: 'examine', size: [0.42, 0.42, 0.3], tagUp: 0.02, label: () => t('w.examine'), visible: () => running() && patient.loaded,
     follow: () => bone('Spine2'),
     choices: () => [...['look', 'airway', 'breathing', 'circulation', 'disability', 'exposure'].map((id) => choice(id)), { id: 'feel', label: t('w.feel'), sub: t('w.feelSub'), disabled: true, onClick: () => {} }] });

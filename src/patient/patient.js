@@ -19,7 +19,7 @@ import { Cable } from './cable.js';
 export const AVATARS = {
   Female_Adult_02: { prefix: 'f002' },
   Female_Adult_17: { prefix: 'f006' },
-  Male_Adult_03: { prefix: 'm004', scalp: true },   // scalp: balding head, the skin signs reach the top of the head
+  Male_Adult_03: { prefix: 'm004', scalp: true, bare: true },   // scalp: balding head, the skin signs reach the top of the head; bare: has an undressed body
   Male_Adult_13: { prefix: 'm010', noOpacity: true, scalp: true },
   Female_Adult_05: { prefix: 'f005' },
   Female_Adult_13: { prefix: 'f019' },
@@ -68,7 +68,7 @@ export class Patient {
     this.texLoader = new THREE.TextureLoader();
     this.palmSign = 1;
     this.cables = [];
-    this.devices = { monitor: false, o2: null, iv: false, fluids: false };
+    this.devices = { monitor: false, o2: null, iv: false, fluids: false, pads: false };
     this.reset();
   }
 
@@ -170,7 +170,11 @@ export class Patient {
     avatar.updateMatrixWorld(true);
     // torso and thigh volumes, so the arms can be kept outside the body (bind pose)
     this.collarLocal = this.b.Spine2.worldToLocal(this.lm.collar.clone());
-    this.vol = buildVolumes(this);
+    this.vol = this.volDressed = buildVolumes(this);
+    // the undressed body (MakeHuman base mesh, CC0, fitted to this skeleton): shown when the nurse
+    // asks him to undress; a sheet covers him from the waist down
+    this.undressed = false;
+    if (cfg.bare) { try { await this._loadBare(`${base}${id}/bare/`); } catch (e) { console.warn('[patient] undressed body not loaded', e); this.bare = null; } }
 
     // morph dictionaries
     this.morphMeshes = this.meshes.filter((m) => m.morphTargetDictionary && m.morphTargetInfluences && m.morphTargetInfluences.length);
@@ -181,6 +185,8 @@ export class Patient {
 
   unload() {
     if (!this.avatar) return;
+    if (this.sheet) { this.scene.remove(this.sheet); this.sheet.geometry.dispose(); this.sheet = null; }
+    this.bare = null;
     this.frame.remove(this.avatar);
     this.avatar.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); } });
     this.cables.forEach((c) => c.dispose()); this.cables = [];
@@ -412,6 +418,167 @@ export class Patient {
     this.stethTube.visible = false; this.stethTube.frustumCulled = false; this.scene.add(this.stethTube);
   }
 
+  // ------------------------------------------------------------------ undressed body, sheet, electrodes, pads
+  async _loadBare(dir) {
+    const body = this.meshes.find((m) => m.userData.role === 'body');
+    const [meta, bin, map, nrm, rough] = await Promise.all([
+      fetch(dir + 'bare.json').then((r) => r.json()), fetch(dir + 'bare.bin').then((r) => r.arrayBuffer()),
+      this.texLoader.loadAsync(dir + 'bare_color.jpg'), this.texLoader.loadAsync(dir + 'bare_normal.jpg'), this.texLoader.loadAsync(dir + 'bare_rough.jpg'),
+    ]);
+    map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; nrm.colorSpace = THREE.NoColorSpace; rough.colorSpace = THREE.NoColorSpace;
+    const TYPES = { float32: Float32Array, uint16: Uint16Array, uint32: Uint32Array };
+    const arr = (k) => { const a = meta.attributes[k]; return new TYPES[a.type](bin, a.offset, a.count); };
+    const g = new THREE.BufferGeometry();
+    for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2], ['skinIndex', 4], ['skinWeight', 4], ['skinRegion', 1], ['sweatRegion', 1]]) g.setAttribute(k, new THREE.BufferAttribute(arr(k), n));
+    g.setIndex(new THREE.BufferAttribute(arr('index'), 1));
+    const m = new THREE.SkinnedMesh(g, makeSkinMaterial({ map, normalMap: nrm, roughnessMap: rough, physical: false, uniforms: this.skinU }));
+    m.name = 'bare'; m.userData.role = 'bare'; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+    body.parent.add(m); m.position.copy(body.position); m.quaternion.copy(body.quaternion); m.scale.copy(body.scale);
+    m.updateMatrixWorld(true);
+    m.bind(body.skeleton, body.bindMatrix);
+    m.updateMatrixWorld(true);
+    m.visible = false;
+    this.bare = m;
+    this.volBare = buildVolumes(this, m);
+    this._buildChestKit(m);
+    this._buildSheet();
+    // sample points on the legs and feet (bone space), so the sheet drapes over the real knees and toes
+    {
+      const P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, sk = m.skeleton, v = new THREE.Vector3();
+      this.footPts = [];
+      for (let i = 0; i < P.count; i += 2) {
+        let bi = SI.getComponent(i, 0), bw = SW.getComponent(i, 0);
+        for (let k = 1; k < 4; k++) if (SW.getComponent(i, k) > bw) { bw = SW.getComponent(i, k); bi = SI.getComponent(i, k); }
+        const bone = sk.bones[bi]; if (!/_(Thigh|Calf|Foot|Toe0)$/.test(bone.name)) continue;
+        m.getVertexPosition(i, v); m.localToWorld(v);
+        this.footPts.push({ bone, local: bone.worldToLocal(v.clone()) });
+      }
+      const step = Math.max(1, Math.ceil(this.footPts.length / 220));
+      this.footPts = this.footPts.filter((_, i) => i % step === 0);
+    }
+  }
+
+  // Dressed (his own clothes) or undressed to his underwear, with a sheet from the waist down.
+  setUndressed(on) {
+    if (!this.bare) { this.undressed = false; return; }
+    this.undressed = !!on;
+    const body = this.meshes.find((m) => m.userData.role === 'body');
+    body.visible = !on; this.bare.visible = !!on; this.sheet.visible = !!on;
+    this.vol = on ? this.volBare : this.volDressed;
+    if (this.dev && this.dev.cuff) this.dev.cuff.scale.setScalar(on ? 0.86 : 1);
+    if (on) this._sheetUpdate();
+    this._chestKit();
+  }
+
+  // Electrodes (3-lead monitoring) and defibrillator pads, placed on the bare chest at bind pose.
+  _buildChestKit(mesh) {
+    const P = mesh.geometry.attributes.position, Nn = mesh.geometry.attributes.normal, n = P.count;
+    const v = new THREE.Vector3(), nm = new THREE.Vector3();
+    const nearest = (x, z) => {     // front-facing vertex closest to (x, z) in the avatar's mesh space (cm, Z up, -Y forward)
+      let best = -1, bd = 1e9;
+      for (let i = 0; i < n; i++) { if (Nn.getY(i) > -0.45) continue; const d = (P.getX(i) - x) ** 2 + (P.getZ(i) - z) ** 2; if (d < bd) { bd = d; best = i; } }
+      return best;
+    };
+    const SI = mesh.geometry.attributes.skinIndex, SW = mesh.geometry.attributes.skinWeight, sk = mesh.skeleton;
+    const skinNormal = (i) => {           // the vertex normal carried by its bones (the mesh itself is in bone space)
+      const out = new THREE.Vector3(), m = new THREE.Matrix4(), n3 = new THREE.Vector3();
+      for (let k = 0; k < 4; k++) {
+        const w = SW.getComponent(i, k); if (w <= 0) continue;
+        const bi = SI.getComponent(i, k);
+        m.multiplyMatrices(sk.bones[bi].matrixWorld, sk.boneInverses[bi]);
+        n3.set(Nn.getX(i), Nn.getY(i), Nn.getZ(i)).transformDirection(m); out.addScaledVector(n3, w);
+      }
+      return out.normalize();
+    };
+    const place = (i, obj, bone, lift = 0.002) => {
+      mesh.getVertexPosition(i, v); mesh.localToWorld(v);
+      nm.copy(skinNormal(i));
+      obj.position.copy(v).addScaledVector(nm, lift); obj.quaternion.setFromUnitVectors(Y, nm);
+      this.frame.add(obj); this.avatar.updateMatrixWorld(true); this.b[bone].attach(obj); obj.visible = false;
+      return obj;
+    };
+    const foam = new THREE.MeshStandardMaterial({ color: '#f3f1ea', roughness: 0.85 }), stud = new THREE.MeshStandardMaterial({ color: '#c9ced4', roughness: 0.3, metalness: 0.8 });
+    const electrode = (col) => {
+      const e = new THREE.Group();
+      e.add(new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.0015, 20), foam));
+      const s2 = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.005, 10), stud); s2.position.y = 0.002; e.add(s2);
+      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.006, 0.018), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 })); clip.position.set(0, 0.006, 0.004); e.add(clip);
+      e.userData.out = new THREE.Object3D(); e.userData.out.position.set(0, 0.006, 0.014); e.add(e.userData.out);
+      return e;
+    };
+    // IEC colours: RA red, LA yellow, LL green, RL black, V white
+    this.electrodes = [
+      place(nearest(-13, 141), electrode('#d0312d'), 'Spine2'), place(nearest(13, 141), electrode('#e8c21a'), 'Spine2'),
+      place(nearest(13, 106), electrode('#2f9e44'), 'Spine1'), place(nearest(-13, 106), electrode('#222222'), 'Spine1'),
+      place(nearest(5, 124), electrode('#f5f5f5'), 'Spine2'),
+    ];
+    this.ecgJunction = place(nearest(11, 112), new THREE.Object3D(), 'Spine1', 0.01);
+    const padGeo = new THREE.BoxGeometry(0.1, 0.002, 0.13), padMat = new THREE.MeshStandardMaterial({ color: '#f7f7f4', roughness: 0.8 }), edge = new THREE.MeshStandardMaterial({ color: '#9aa3ad', roughness: 0.7 });
+    const pad = () => { const g2 = new THREE.Group(); const back = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.0015, 0.138), edge); g2.add(back); const top = new THREE.Mesh(padGeo, padMat); top.position.y = 0.001; g2.add(top); g2.userData.out = new THREE.Object3D(); g2.userData.out.position.set(0, 0.004, 0.06); g2.add(g2.userData.out); return g2; };
+    this.pads = [place(nearest(-8, 133), pad(), 'Spine2', 0.003), place(nearest(13, 119), pad(), 'Spine1', 0.002)];
+    this.pads[1].rotateY(0.5); this.pads[1].scale.set(0.85, 1, 0.85);
+  }
+  _chestKit() {
+    const on = this.undressed;
+    (this.electrodes || []).forEach((e) => { e.visible = on && !!this.devices.monitor; });
+    (this.pads || []).forEach((p) => { p.visible = on && !!this.devices.pads; });
+  }
+
+  // A hospital sheet over him from the waist down, draped over his legs (follows a raised knee).
+  _buildSheet() {
+    const NX = 30, NZ = 38, g = new THREE.BufferGeometry();
+    const pos = new Float32Array(NX * NZ * 3), uv = new Float32Array(NX * NZ * 2), idx = [];
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i; uv[k * 2] = i / (NX - 1) * 2; uv[k * 2 + 1] = j / (NZ - 1) * 3;
+      if (i < NX - 1 && j < NZ - 1) idx.push(k, k + NX, k + 1, k + 1, k + NX, k + NX + 1);
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+    x.fillStyle = '#eef2f5'; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2600; i++) { x.fillStyle = `rgba(${150 + Math.random() * 60},${165 + Math.random() * 50},${180 + Math.random() * 40},${0.05 + Math.random() * 0.06})`; x.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1); }
+    x.fillStyle = 'rgba(70,120,170,0.35)'; x.fillRect(0, 6, 256, 3);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 4;
+    this.sheet = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, side: THREE.DoubleSide }));
+    this.sheet.castShadow = true; this.sheet.receiveShadow = true; this.sheet.frustumCulled = false; this.sheet.visible = false;
+    this.sheet.userData.grid = [NX, NZ];
+    this.scene.add(this.sheet);
+  }
+  _sheetUpdate() {
+    const S = this.sheet, [NX, NZ] = S.userData.grid, pos = S.geometry.attributes.position, b = this.b;
+    const W = (n) => b[n].getWorldPosition(new THREE.Vector3());
+    const pel = W('Pelvis');
+    const segs = [[pel.clone().add(_a.set(-0.12, 0, 0)), pel.clone().add(_b.set(0.12, 0, 0)), 0.125, 0.125]];
+    for (const sd of ['L', 'R']) {
+      const foot = W(`${sd}_Foot`), toe = W(`${sd}_Toe0`), tip = toe.clone().addScaledVector(toe.clone().sub(foot).normalize(), 0.07);
+      segs.push([W(`${sd}_Thigh`), W(`${sd}_Calf`), 0.092, 0.07], [W(`${sd}_Calf`), foot, 0.068, 0.056], [foot, tip, 0.062, 0.045]);
+    }
+    const feet = (this.footPts || []).map((f) => f.bone.localToWorld(f.local.clone()));
+    const MAT = TROLLEY.seatTop + 0.06, half = TROLLEY.width / 2;
+    const z0 = pel.z + 0.06, z1 = TROLLEY.footZ + 0.1;
+    const q = new THREE.Vector3(), ab = new THREE.Vector3(), ap = new THREE.Vector3();
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const x = -0.44 + 0.88 * i / (NX - 1), z = z0 + (z1 - z0) * j / (NZ - 1);
+      let h = MAT + 0.006;
+      for (const [A, B2, r0, r1] of segs) {
+        ab.set(B2.x - A.x, 0, B2.z - A.z); ap.set(x - A.x, 0, z - A.z);
+        const L2 = ab.lengthSq(), t = L2 > 1e-8 ? THREE.MathUtils.clamp(ap.dot(ab) / L2, 0, 1) : 0;
+        q.copy(A).lerp(B2, t); const r = r0 + (r1 - r0) * t;
+        const dd = Math.hypot(x - q.x, z - q.z);
+        const top = dd < r ? q.y + Math.sqrt(r * r - dd * dd) : q.y + r - (dd - r) * 1.15;   // cloth slopes off a leg
+        h = Math.max(h, top + 0.012);
+      }
+      for (const f of feet) {            // toes and heels push the sheet up like small domes
+        const dd = Math.hypot(x - f.x, z - f.z);
+        if (dd < 0.09) h = Math.max(h, f.y + 0.03 - dd * dd * 4);
+      }
+      const ax = Math.abs(x);
+      if (ax > half) h = Math.max(MAT - 0.3, Math.min(h, MAT + 0.02) - (ax - half) * 2.6);   // hangs over the trolley edges
+      if (j === 0) h += 0.008;                                                               // turned-down hem
+      pos.setXYZ(j * NX + i, x, h, z);
+    }
+    pos.needsUpdate = true; S.geometry.computeVertexNormals();
+  }
+
   // ------------------------------------------------------------------ reactions to care
   react(id, dur = 4) {
     const now = this.t, O = this.over;
@@ -432,6 +599,7 @@ export class Patient {
       case 'nibp': O.look = { what: 'cuff', until: now + 3 }; break;
       case 'introduce': case 'q_reassure': O.nod = now + 1.6; expr('AK_44_MouthSmileLeft', 0.25, 2); expr('AK_45_MouthSmileRight', 0.25, 2); break;
       case 'position': this.idle.lean = -3; break;
+      case 'undress': hand('R', 'unbutton', dur); hand('L', 'unbutton', dur); O.look = { what: 'ahead', until: now + Math.min(dur, 6) }; break;
       default: break;
     }
   }
@@ -449,11 +617,19 @@ export class Patient {
     this.cables.forEach((c) => c.dispose()); this.cables = [];
     const M = materials();
     const mon = env.monitor.cableAnchor, o2 = env.flowmeter.outletWorld;
+    const bareChest = this.undressed && this.ecgJunction;
     if (this.devices.monitor) {
       this.cables.push(new Cable(this.scene, dev.probeOut, mon, { radius: 0.0025, mat: M.cableGrey, sag: 0.35, via: [[0.42, 0.78, -0.1]] }));
       this.cables.push(new Cable(this.scene, dev.cuffOut, mon, { radius: 0.004, mat: M.cableGrey, sag: 0.2, via: [[-0.2, 1.2, -0.75], [0.3, 1.25, -1.1]] }));
-      this.cables.push(new Cable(this.scene, dev.ecgOut, mon, { radius: 0.003, mat: M.cable, sag: 0.25, via: [[0.25, 1.05, -0.45]] }));
+      this.cables.push(new Cable(this.scene, bareChest ? this.ecgJunction : dev.ecgOut, mon, { radius: 0.003, mat: M.cable, sag: 0.25, via: [[0.25, 1.05, -0.45]] }));
+      // bare chest: each electrode's lead runs to the junction on his left side
+      if (bareChest) for (const e of this.electrodes) this.cables.push(new Cable(this.scene, e.userData.out, this.ecgJunction, { radius: 0.0012, mat: M.cable, sag: 0.03 }));
     }
+    if (bareChest && this.devices.pads && env.kit && env.kit.ecg) {
+      const defib = env.kit.ecg.defib.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.08, 0));
+      for (const p of this.pads) this.cables.push(new Cable(this.scene, p.userData.out, defib, { radius: 0.0028, mat: M.cableGrey, sag: 0.3 }));
+    }
+    this._chestKit();
     const o2src = { nrb: dev.nrbOut, nc: dev.ncOut, neb: dev.nebOut }[this.devices.o2];
     if (o2src) this.cables.push(new Cable(this.scene, o2src, o2, { radius: 0.0035, mat: M.tubeGreen, sag: 0.3, via: [[-0.32, 0.92, -0.35], [-0.5, 0.95, -1.1]] }));
     if (this.devices.iv && this.devices.fluids) {
@@ -708,6 +884,7 @@ export class Patient {
     U.uMottle.value = smooth(U.uMottle.value, s.mottle, 0.4, dt);
 
     // ---- devices
+    if (this.sheet && this.sheet.visible) { this._sheetT = (this._sheetT || 0) - dt; if (this._sheetT <= 0) { this._sheetT = this.low ? 0.25 : 0.12; this._sheetUpdate(); } }
     this._updateMist(dt);
     this._cableTimer = (this._cableTimer || 0) - dt;
     if (this._cableTimer <= 0) { this.cables.forEach((c) => c.update()); this._cableTimer = this.low ? 0.5 : 0.2; }
@@ -774,7 +951,7 @@ export class Patient {
         return R(p, V().set(0.55, -0.7, 0.2), V().set(0.4, -1, 0), 1.15);
       }
       case 'chest': {
-        const p = pushOut(this.vol, chest.clone().addScaledVector(fwdC, 0.1 - 0.012 * w).addScaledVector(upC, 0.05).add(V().set(sx * 0.02 + Math.sin(t * 31) * 0.002 * w, 0, 0)), 0.05, ['chest', 'abdomen']);
+        const p = pushOut(this.vol, chest.clone().addScaledVector(fwdC, 0.1 - 0.012 * w).addScaledVector(upC, this.bedAngle > 40 ? 0.05 : -0.02).add(V().set(sx * 0.02 + Math.sin(t * 31) * 0.002 * w, 0, 0)), 0.05, ['chest', 'abdomen']);
         return R(p, torso(-sx * 0.9, 0.3, -0.1), fwdC.clone().negate(), 1.25 + 0.2 * w);
       }
       case 'chestPalm': case 'rubChest': {
@@ -830,6 +1007,12 @@ export class Patient {
         r.target.addScaledVector(fwdC, 0.07).addScaledVector(upC, 0.05).add(V().set(0, 0.03, 0));
         r.palm = V().set(0, 0.5, 0).addScaledVector(latC, -sx * 0.5).addScaledVector(fwdC, -0.3); r.curl = 0.3; r.rest = false;
         return r;
+      }
+      case 'unbutton': {
+        // working down the shirt buttons, both hands at the placket, the left a little lower
+        const prog = this.over.hand[side] ? THREE.MathUtils.clamp((t - this.over.hand[side].from) / Math.max(1, this.over.hand[side].until - this.over.hand[side].from), 0, 1) : 0.5;
+        const c = chest.clone().addScaledVector(fwdC, 0.13).addScaledVector(upC, 0.1 - prog * 0.24 + (side === 'L' ? -0.03 : 0)).addScaledVector(latC, sx * 0.025 + Math.sin(t * 7 + sx) * 0.006);
+        return R(pushOut(this.vol, c, 0.04, ['chest', 'abdomen']), torso(-sx * 0.6, 0.5, 0.2), fwdC.clone().negate(), 0.85 + 0.15 * Math.sin(t * 9 + sx), { pole: b[`${side}_UpperArm`].getWorldPosition(V()).add(torso(sx * 0.5, -0.4, 0.2)) });
       }
       case 'forward': return R(chest.clone().addScaledVector(fwdC, 0.38).addScaledVector(upC, -0.18).add(V().set(sx * 0.12, 0, 0)), V().set(-sx * 0.1, -0.15, 1), V().set(sx * 0.25, -1, 0).normalize(), 0.3);
       case 'knee': return R(knee.clone().add(V().set(-sx * 0.01, 0.085, -0.02)), V().set(-sx * 0.15, -0.85, 0.5), V().set(sx * 0.25, -1, 0).normalize(), 0.55);

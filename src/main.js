@@ -204,8 +204,23 @@ function resetBedside() {
   monitor.reset(); audio.alarm(null); audio.setOxygen(null);
   env.iv.bagGroup.visible = false;
   receiver.hide();
-  patient.setDevices({ monitor: false, o2: null, iv: false, fluids: false }, env);
+  patient.setUndressed(false);
+  patient.setDevices({ monitor: false, o2: null, iv: false, fluids: false, pads: false }, env);
 }
+// A short fade to black (the moment he undresses behind the nurse's help), then back.
+const fade = (() => {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
+  m.position.z = -0.12; m.renderOrder = 999; m.frustumCulled = false; m.visible = false; camera.add(m);
+  const F = { k: 0, target: 0, onDark: null, hold: 0 };
+  F.run = (onDark) => { F.target = 1; F.onDark = onDark; };
+  F.update = (dt) => {
+    if (F.k >= 0.99 && F.onDark) { const f = F.onDark; F.onDark = null; f(); F.hold = 0.7; }
+    if (F.hold > 0) { F.hold -= dt; if (F.hold <= 0) F.target = 0; }
+    F.k += THREE.MathUtils.clamp(F.target - F.k, -dt / 0.6, dt / 0.35);
+    m.material.opacity = F.k; m.visible = F.k > 0.002;
+  };
+  return F;
+})();
 
 async function say(text, who, key) {
   const sc = app.scenario, S = app.session, lang = getLang();
@@ -242,7 +257,14 @@ function hooks() {
     },
     onPosition: (pos) => setBedTarget(pos),
     onSay: (text, who, key) => { say(text, who, key); },
-    onDevices: (d) => { patient.setDevices(d, env); audio.setOxygen(d.o2); renderer.shadowMap.needsUpdate = true; },
+    onDevices: (d) => {
+      if (d.undressed && !patient.undressed && patient.bare) {
+        // he undresses with the nurse's help: fade out, swap to the undressed body under a sheet, fade in
+        fade.run(() => { patient.setUndressed(true); patient.setDevices(d, env); audio.setOxygen(d.o2); renderer.shadowMap.needsUpdate = true; });
+        return;
+      }
+      patient.setDevices(d, env); audio.setOxygen(d.o2); renderer.shadowMap.needsUpdate = true;
+    },
     onMonitor: (cmd) => { if (cmd === 'attach') monitor.attach(); if (cmd === 'nibp') { monitor.cycleNibp(); } if (cmd === 'silence') monitor.silence(app.session.t); },
     onAction: (id, phase, dur) => {
       if (phase === 'start') { patient.react(id, dur); mind.onAction(id); }
@@ -567,6 +589,7 @@ function frame(time) {
   env.trolley.dynBack.rotation.x = THREE.MathUtils.degToRad(bed.angle);
   { const pl = env.trolley.dynBack.userData.pillow, k = THREE.MathUtils.clamp((bed.angle - 12) / 52, 0, 1); if (pl) { pl.scale.y = 0.62 + 0.38 * k; pl.position.y = 0.075 + 0.025 * k; } }
   patient.setBed(bed.angle);
+  fade.update(dt);
   if (S && patient.loaded && (app.state === 'briefing' || app.state === 'running')) { if (palp.active) mind.onTouch(dt); mind.update(dt, mindCtx(S)); }
   patient.update(dt, camera);
   if (colleague.visible) colleague.update(dt, camera, patient.loaded ? patient.b.Head.getWorldPosition(tmpV2) : null);
