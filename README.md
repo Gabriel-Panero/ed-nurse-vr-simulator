@@ -313,7 +313,8 @@ src/ai/persona.js          who each patient is, their live state, and phrases th
 src/world/monitor.js       live bedside monitor (canvas texture)
 src/world/ecg12.js         12-lead ECG generator
 src/patient/patient.js     avatar loading, seated pose/IK, breathing, gaze, face, devices
-src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat)
+src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat, subsurface, scrubs)
+src/patient/colleague.js   staff at the bedside (triage nurse, cath lab nurse): pose, gaze, lip-sync, walking
 src/patient/cable.js       drooping cables and tubing
 src/sim/scenarios.js       the four scenarios (clinical content, physiology, scoring)
 src/sim/session.js         simulation engine, actions, escalation, debrief scoring
