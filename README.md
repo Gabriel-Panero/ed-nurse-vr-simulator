@@ -20,7 +20,7 @@ headset, and it also has a desktop preview mode.
   * the skin is painted procedurally to match his neck and hands: pores, redder knees and elbows, areolae, a little grey chest hair and navy briefs
   * the clinical skin signs (pallor, sweat) reach the torso
   * the arms keep clear of the slimmer bare body too, because the body volumes switch with it
-* Only Roberto (variant 1) has the undressed body for now. With the other variant, undressing is recorded but he stays dressed.
+* Only Roberto (the default patient) has the undressed body for now. With the alternative patient, undressing is recorded but he stays dressed.
 
 **Version 6** made Roberto behave like a person:
 * **A behaviour AI runs in the background on the headset** (`src/patient/mind.js`), with no internet needed. It perceives the bay:
