@@ -305,14 +305,9 @@ const stemi = {
       { id: 'c_readback', q: { en: 'Read back: Roberto, 58, chest pain for 50 minutes, code 2, no ECG, no medicines. ECG now.', it: 'Ripeto: Roberto, 58 anni, dolore da 50 minuti, codice 2, niente ECG né farmaci. ECG subito.' }, a: { en: 'Exactly. Thanks.', it: 'Esatto. Grazie.' } },
     ],
   },
-  // The cath lab nurse who walks in to take the patient, and listens to the learner's handover.
-  receiver: {
-    avatar: 'Male_Adult_12', scrubs: '#3d8a6b',
-    name: { en: 'Marco', it: 'Marco' }, role: { en: 'Cath lab nurse', it: 'Infermiere di emodinamica' },
-    voice: { gender: 'male', rate: 1.0, pitch: 0.95 },
-    badge: { en: ['MARCO', 'Cath lab nurse'], it: ['MARCO', 'Inf. emodinamica'] },
-    greet: { en: "Hi, we're from the cath lab. Can you hand Roberto over to us?", it: "Ciao, siamo dell'emodinamica. Ci passi le consegne su Roberto?" },
-  },
+  // The cath lab nurse who used to walk in and take the patient is removed for now. The cath lab team
+  // arrives off-screen and the learner still hands over from the panel. To bring him back, restore the
+  // `receiver` block from git history: main.js still supports it.
   handover: {
     from: { en: 'Giulia, triage nurse (at the bedside)', it: 'Giulia, infermiera di triage (al letto)' },
     S: { en: "Hi. This is {name}, 58. He's had crushing central chest pain since twenty to ten, about fifty minutes. His wife drove him in five minutes ago, and I've given him code 2, orange.", it: 'Ciao. Lui è {name}, 58 anni. Ha un dolore toracico oppressivo dalle dieci meno venti, circa cinquanta minuti. L\'ha accompagnato la moglie cinque minuti fa, gli ho dato codice 2, arancione.' },
@@ -410,8 +405,8 @@ const stemi = {
     if (!has.pads) missing.push(L('Pads on for the transfer, please.', 'Mettiamo le piastre per il trasferimento.'));
     const quality = missing.length === 0 ? 'good' : missing.length <= 2 ? 'partial' : 'poor';
     const reply = quality === 'good'
-      ? L('Cath lab nurse (Marco): "Clear and complete, thanks. We\'ll take him from here."', 'Infermiere di emodinamica (Marco): "Chiaro e completo, grazie. Da qui lo prendiamo noi."')
-      : L(`Cath lab nurse (Marco): "Thanks. ${missing.join(' ')}"`, `Infermiere di emodinamica (Marco): "Grazie. ${missing.join(' ')}"`);
+      ? L('Cath lab team: "Clear and complete, thanks. We\'ll take him from here."', 'Équipe di emodinamica: "Chiaro e completo, grazie. Da qui lo prendiamo noi."')
+      : L(`Cath lab team: "Thanks. ${missing.join(' ')}"`, `Équipe di emodinamica: "Grazie. ${missing.join(' ')}"`);
     return { text: parts.join(' '), reply, quality, missing: missing.length };
   },
   script(S) {
@@ -423,10 +418,7 @@ const stemi = {
     // the cath lab team comes down about 4 minutes (simulated) after activation
     if (S.flags.ppciAt != null && S.flags.cathTeam == null && S.t > S.flags.ppciAt + 240) {
       S.flags.cathTeam = S.t;
-      S.event(L('The cath lab team is here: nurse Marco and Dr Rinaldi (interventional cardiologist), with a transport monitor. They are waiting for your handover (Escalate → Hand over to the cath lab).', "È arrivata l'équipe di emodinamica: l'infermiere Marco e il dott. Rinaldi (emodinamista), con il monitor da trasporto. Aspettano la tua consegna (Attiva → Consegna all'emodinamica)."), 'event');
-      // Marco walks in and greets the nurse (the app speaks the greeting when he reaches the bedside)
-      S._push('staff', `${tx(stemi.receiver.name)}: "${tx(stemi.receiver.greet)}"`);
-      S.cue('receiverArrives');
+      S.event(L('The cath lab team is here with a transport monitor. They are waiting for your handover (Escalate → Hand over to the cath lab).', "È arrivata l'équipe di emodinamica con il monitor da trasporto. Aspettano la tua consegna (Attiva → Consegna all'emodinamica)."), 'event');
     }
     if (S.flags.cathTeam != null && S.flags.departed == null && S.opts.coach && !S.hinted.cathHandover && S.t > S.flags.cathTeam + 90) {
       S.hinted.cathHandover = true;
@@ -458,8 +450,8 @@ const stemi = {
     { id: 'o2', weight: 4, check: (S) => S.flags.o2Unneeded, label: { en: 'Gave oxygen with SpO₂ ≥ 90% (not indicated, ESC)', it: 'Ossigeno con SpO₂ ≥ 90% (non indicato, ESC)' } },
   ],
   reflection: {
-    en: ['What did you ask Giulia before she went back to triage? What would you have missed if you had not asked?', 'How long after arrival did you record the ECG? What delayed it, if anything?', 'What checks did you make before giving GTN?', 'Listen back to your handover to the cath lab: what did Marco have to ask you for?'],
-    it: ["Che cosa hai chiesto a Giulia prima che tornasse al triage? Che cosa ti sarebbe sfuggito senza domandare?", "Dopo quanto tempo dall'arrivo hai eseguito l'ECG? Che cosa lo ha ritardato?", 'Quali controlli hai fatto prima di somministrare la nitroglicerina?', "Ripensa alla tua consegna all'emodinamica: che cosa ha dovuto chiederti Marco?"],
+    en: ['What did you ask Giulia before she went back to triage? What would you have missed if you had not asked?', 'How long after arrival did you record the ECG? What delayed it, if anything?', 'What checks did you make before giving GTN?', 'Listen back to your handover to the cath lab: what did the team have to ask you for?'],
+    it: ["Che cosa hai chiesto a Giulia prima che tornasse al triage? Che cosa ti sarebbe sfuggito senza domandare?", "Dopo quanto tempo dall'arrivo hai eseguito l'ECG? Che cosa lo ha ritardato?", 'Quali controlli hai fatto prima di somministrare la nitroglicerina?', "Ripensa alla tua consegna all'emodinamica: che cosa ti ha dovuto chiedere l'équipe?"],
   },
 };
 
