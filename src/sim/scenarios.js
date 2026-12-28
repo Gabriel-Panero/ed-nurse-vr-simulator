@@ -275,6 +275,7 @@ const sepsis = {
 // Italian practice (ESC 2023 ACS guidance, Italian 5-code triage) in both languages.
 const stemi = {
   id: 'stemi', minutes: 15,
+  startPosition: 'sit',   // instructor can change it (config.json scenarios.stemi.startPosition or ?pos=semi|flat)
   title: { en: 'Heart attack: triage to cath lab', it: 'Infarto: dal triage all\'emodinamica' },
   difficulty: { en: 'Intermediate', it: 'Intermedio' }, level: 2,
   setting: { en: 'Pronto Soccorso, Cuneo · Box 7', it: 'Pronto Soccorso, Cuneo · Box 7' },
@@ -414,16 +415,40 @@ const stemi = {
       : L(`Cath lab nurse (Marco): "Thanks. ${missing.join(' ')}"`, `Infermiere di emodinamica (Marco): "Grazie. ${missing.join(' ')}"`);
     return { text: parts.join(' '), reply, quality, missing: missing.length };
   },
+  // What moving the backrest does to him (by the nurse, or by himself).
+  onPosition(S, pos, by) {
+    const f = S.flags;
+    if (by !== 'nurse') return null;
+    if (pos === 'flat' && f.faintUntil > S.t) {
+      f.faintUntil = S.t + 6; f.laidFlatWhenFaint = S.t;
+      S.phys.addEffect({ param: 'sbp', delta: 14, tau: 25, hold: 120, decay: 200 });
+      return L(`Backrest down: ${S.fname()} is lying flat. Colour returns to his face and he opens his eyes: "That's better..."`, `Schienale abbassato: ${S.fname()} è supino. Riprende colore e riapre gli occhi: "Va meglio..."`);
+    }
+    if (pos === 'flat') { f.flatSince = S.t; return L(`Backrest down: ${S.fname()} is lying flat. He looks uneasy: "I feel worse lying down... I feel sick."`, `Schienale abbassato: ${S.fname()} è supino. È a disagio: "Sdraiato sto peggio... ho la nausea."`); }
+    f.flatSince = null;
+    if (pos === 'semi') return L(`Backrest at 45°: ${S.fname()} settles back a little: "That's a bit easier."`, `Schienale a 45°: ${S.fname()} si appoggia un po': "Così va un po' meglio."`);
+    return L(`Backrest up: ${S.fname()} is sitting up.`, `Schienale alzato: ${S.fname()} è seduto.`);
+  },
   script(S) {
-    if (S.t > 30 && !S.flags.nausea) { S.flags.nausea = true; S.say(L('I think I might be sick...', 'Mi sa che vomito...')); }
-    if (S.t > 480 && !S.flags.ppci && !S.flags.nsvt) {
-      S.flags.nsvt = true; S.flags.ectopy = 0.35;
-      S.event(L(`Monitor: run of non-sustained VT (6 beats), then back to sinus with frequent ectopics. ${S.fname()} feels faint.`, `Monitor: tachicardia ventricolare non sostenuta (6 battiti), poi ritmo sinusale con frequenti extrasistoli. ${S.fname()} si sente svenire.`), 'warn');
+    const f = S.flags;
+    // a wave of nausea: he leans forward with his hand to his mouth
+    if (S.t > 30 && !f.nausea) { f.nausea = true; f.nauseaUntil = S.t + 9; S.say(L('I think I might be sick...', 'Mi sa che vomito...')); }
+    if (S.t > 30 && f.flatSince != null && S.t > f.flatSince + 45 && !f.flatComplaint && !(f.faintUntil > S.t)) {
+      f.flatComplaint = true; f.nauseaUntil = S.t + 6;
+      S.say(L('Can I sit up a bit? Lying flat makes me feel sick.', 'Posso tirarmi su un po\'? Sdraiato mi viene da vomitare.'));
+    }
+    if (S.t > 480 && !f.ppci && !f.nsvt) {
+      f.nsvt = true; f.ectopy = 0.35;
+      // he goes faint: blood pressure falls, he sags back (lying flat helps)
+      f.faintUntil = S.t + (S.position === 'flat' ? 12 : 45);
+      S.phys.addEffect({ param: 'sbp', delta: -30, tau: 15, hold: 50, decay: 150 });
+      S.phys.addEffect({ param: 'hr', delta: 14, tau: 10, hold: 40, decay: 120 });
+      S.event(L(`Monitor: run of non-sustained VT (6 beats), then back to sinus with frequent ectopics. ${S.fname()} goes grey, says he's going to faint and sags back.${S.position === 'flat' ? '' : ' (Lying him flat will help.)'}`, `Monitor: tachicardia ventricolare non sostenuta (6 battiti), poi ritmo sinusale con frequenti extrasistoli. ${S.fname()} diventa grigio, dice che sta per svenire e si accascia.${S.position === 'flat' ? '' : ' (Metterlo supino lo aiuterà.)'}`), 'warn');
     }
     // the cath lab team comes down about 4 minutes (simulated) after activation
     if (S.flags.ppciAt != null && S.flags.cathTeam == null && S.t > S.flags.ppciAt + 240) {
       S.flags.cathTeam = S.t;
-      S.event(L('The cath lab team is here: nurse Marco and Dr Rinaldi (interventional cardiologist), with a transport monitor. They are waiting for your handover (Escalate → Hand over to the cath lab).', "È arrivata l'équipe di emodinamica: l'infermiere Marco e il dott. Rinaldi (emodinamista), con il monitor da trasporto. Aspettano la tua consegna (Attiva → Consegna all'emodinamica)."), 'event');
+      S.event(L('The cath lab team is here: nurse Marco and Dr Rinaldi (interventional cardiologist), with a transport monitor. They are waiting for your handover: point at Marco to give it.', "È arrivata l'équipe di emodinamica: l'infermiere Marco e il dott. Rinaldi (emodinamista), con il monitor da trasporto. Aspettano la tua consegna: punta Marco per dargliela."), 'event');
       // Marco walks in and greets the nurse (the app speaks the greeting when he reaches the bedside)
       S._push('staff', `${tx(stemi.receiver.name)}: "${tx(stemi.receiver.greet)}"`);
       S.cue('receiverArrives');
@@ -435,7 +460,11 @@ const stemi = {
     if (S.flags.departed != null && S.t > S.flags.departed + 8) S.end('transfer');
   },
   signs(S, v) {
-    return { posture: 'chest', pain: clamp01(v.pain / 9), painWaves: clamp01((v.pain - 3) / 6), nausea: S.flags.ppci ? 0.3 : 0.6, distress: 0.15, anxiety: 0.5, drowsy: 0, cyanosis: 0, pallor: 0.75, sweat: 0.9, obstructive: 0, wheeze: 0, ectopy: S.flags.ectopy || 0.08 };
+    const f = S.flags, faint = f.faintUntil > S.t, sick = f.nauseaUntil > S.t;
+    // posture follows his condition: sick (leaning forward), faint (sagging back), fist on the
+    // sternum while the pain is bad, relaxed once it eases
+    const posture = faint ? 'faint' : sick ? 'nauseous' : v.pain >= 4 ? 'chest' : 'relaxed';
+    return { posture, pain: clamp01(v.pain / 9), painWaves: faint ? 0 : clamp01((v.pain - 3) / 6), nausea: sick ? 1 : f.ppci ? 0.3 : 0.6, distress: 0.15, anxiety: faint ? 0.2 : 0.5, drowsy: faint ? 0.55 : 0, cyanosis: 0, pallor: faint ? 0.95 : 0.75, sweat: 0.9, obstructive: 0, wheeze: 0, ectopy: f.ectopy || 0.08 };
   },
   expected: [
     { id: 'handover_in', domain: 'Communication', weight: 4, by: 9999, check: (S) => (S.flags.colleagueQs ? 0 : null), label: { en: 'Took the triage handover actively (asked, clarified or read back)', it: 'Consegna dal triage ricevuta in modo attivo (domande, chiarimenti, ripetizione)' }, why: { en: 'Handovers are where information gets lost. Asking about onset time, medicines given and allergies, and reading back, closes the gaps before the triage nurse leaves.', it: "Nelle consegne si perdono informazioni. Chiedere ora d'inizio, farmaci già dati e allergie, e ripetere, chiude le lacune prima che l'infermiera di triage se ne vada." } },
@@ -450,7 +479,7 @@ const stemi = {
     { id: 'pads', domain: 'Safety', weight: 5, by: 720, check: first('pads'), label: { en: 'Defibrillator pads applied before transfer', it: 'Piastre del defibrillatore applicate prima del trasferimento' }, why: { en: 'High arrhythmia risk. Pads are best placed before transfer to the cath lab.', it: 'Alto rischio di aritmie: meglio applicarle prima del trasferimento.' } },
     { id: 'gtn', domain: 'Treatment', weight: 4, by: 600, check: first('gtn'), label: { en: 'GTN for ongoing pain (SBP > 90)', it: 'Nitrato per il dolore persistente (PAS > 90)' }, why: { en: 'Sublingual nitrate relieves ischaemic pain. Check BP and PDE-5 inhibitor use first.', it: 'Il nitrato sublinguale allevia il dolore ischemico: verifica prima PA e uso di inibitori PDE-5.' } },
     { id: 'pain', domain: 'Assessment', weight: 3, by: 600, check: (S) => S.times('q_pain')[0] ?? null, label: { en: 'Pain assessed and reassessed', it: 'Dolore valutato e rivalutato' }, why: { en: 'Pain score guides analgesia and shows ongoing ischaemia.', it: 'Il punteggio del dolore guida l\'analgesia e indica ischemia in corso.' } },
-    { id: 'news2', domain: 'Assessment', weight: 3, by: 600, check: (S) => S.newsCorrect(), label: { en: 'NEWS2 recorded (and recognised as falsely reassuring)', it: 'NEWS2 registrato (e riconosciuto come falsamente rassicurante)' }, why: { en: 'NEWS2 is low despite a STEMI: track-and-trigger scores do not replace clinical judgement and the ECG.', it: 'Il NEWS2 è basso nonostante lo STEMI: i punteggi non sostituiscono il giudizio clinico e l\'ECG.' } },
+    { id: 'position', domain: 'Safety', weight: 4, by: 9999, check: (S) => (S.flags.nsvt ? S.flags.laidFlatWhenFaint ?? null : (S.positions.find((p) => p.by === 'nurse' && p.pos === 'semi') || {}).t ?? null), label: { en: 'Positioned for comfort and safety (semi-reclined; flat when he felt faint)', it: 'Posizionato per comfort e sicurezza (semiseduto; supino quando si sentiva svenire)' }, why: { en: 'Semi-reclined eases pain and nausea and keeps the airway safe if he vomits. If he becomes faint or hypotensive, lie him flat at once.', it: "La posizione semiseduta allevia dolore e nausea e protegge le vie aeree in caso di vomito. Se diventa ipoteso o sta per svenire, mettilo subito supino." } },
     { id: 'cath_handover', domain: 'Communication', weight: 10, critical: true, by: 9999, check: (S) => S.first('handover_cath'), label: { en: 'Handed over to the cath lab team (SBAR)', it: "Consegna all'équipe di emodinamica (SBAR)" }, why: { en: 'The patient leaves only when the receiving team has the full picture. A delayed or incomplete handover delays reperfusion.', it: "Il paziente parte solo quando l'équipe ricevente ha il quadro completo. Una consegna lenta o incompleta ritarda la riperfusione." } },
     { id: 'cath_handover_q', domain: 'Communication', weight: 6, by: 9999, check: (S) => (S.flags.cathHandoverQuality === 'good' ? S.first('handover_cath') : null), label: { en: 'Handover complete: onset time, ECG, medicines, allergies, access, pads', it: "Consegna completa: ora d'inizio, ECG, farmaci, allergie, accesso, piastre" }, why: { en: 'The cath lab team needs the time of onset, the ECG, antithrombotics given, allergies (contrast), IV access and pads, without having to ask.', it: "L'emodinamica deve sapere ora d'inizio, ECG, antitrombotici dati, allergie (mezzo di contrasto), accesso venoso e piastre, senza doverli chiedere." } },
   ],

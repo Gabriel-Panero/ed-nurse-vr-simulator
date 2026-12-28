@@ -5,7 +5,30 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
-**Version 4 (Cuneo MVP)** focuses on one tailor-made case: **a severe heart attack followed through the patient's whole journey** in a Pronto Soccorso in Cuneo, Italy.
+**Version 5 (Cuneo MVP, current)** makes the case simpler to play and more lifelike:
+* **One scenario only.** The app opens straight into the heart attack case: no scenario library, no picking. The asthma, sepsis and anaphylaxis cases are still in the code, switched off in `config.json` (`"enabled": false`).
+* **No floating screen.** You work by pointing at real objects in the bay. A soft blue ring marks each thing you can use. Point at it to see its name, press the trigger for a short menu of what you can do with it, and the result appears as a small card beside it for a few seconds:
+  * **Giulia** for the handover questions
+  * **Roberto's face** to talk to him, **his chest** to examine him
+  * **the monitor** for obs and NIBP
+  * **the ECG cart** for the 12-lead, which prints as a paper sheet you hold and can show to the doctor
+  * **the defibrillator** for pads
+  * **the medicine tray** for aspirin, GTN and morphine
+  * **the IV tray** for cannula, bloods and BM
+  * **the oxygen flowmeter**, **the wall phone** (doctor, nurse in charge, 2222), **the gel dispenser** and **the bed handset**
+  * **Marco** for the cath lab handover
+  * **the computer** for status, pause and ending the case
+
+  The workstation screen is only used for the debrief at the end.
+* **Positions that change with the case.** The trolley backrest really moves, at 64° sitting, 45° semi-recumbent or 10° lying flat, and Roberto lies back with it. The instructor chooses the arrival position (`"startPosition"` in `config.json`, or `?pos=sit|semi|flat` in the URL), and the nurse changes it from the bed handset. Roberto's posture also follows his condition:
+  * relaxed back against the pillow when comfortable
+  * leaning forward with a hand to his mouth when nauseated
+  * slumped and grey in a faint during the run of VT
+
+  Lying him flat during the faint raises his blood pressure. Lying him flat at other times makes him uneasy and nauseated, and he asks to sit up. The debrief scores whether you positioned him safely.
+* **You start at the foot of the bed**, with Giulia beside the trolley and the monitor, equipment and patient all in view.
+
+**Version 4** focused on one tailor-made case: **a severe heart attack followed through the patient's whole journey** in a Pronto Soccorso in Cuneo, Italy.
 * **The triage nurse hands over in person.** Giulia stands at the bedside in scrubs with the triage sheet and gives the SBAR handover aloud (lip-synced, with subtitles above her head). She glances at the patient and her notes while she talks. Before she goes back to triage you can ask her five questions (onset time, medicines given, allergies, family, read-back). Then she walks out of the bay.
 * **The full journey, start to finish.** Assessment, 12-lead ECG within 10 minutes, STEMI recognised, cath lab activated, aspirin and nitrate, IV and pads. Then the **cath lab nurse, Marco, walks in from the corridor** and you hand Roberto over with SBAR. Marco asks for whatever you left out, and the patient leaves for the cath lab.
 * **A Journey tab in the debrief** shows each stage on a timeline against its target: arrival, first contact, ECG, cath lab activation, aspirin, team arrival, handover and departure.
@@ -132,7 +155,7 @@ adb reverse tcp:8080 tcp:8080        # Quest connected by USB, developer mode on
 Then open `http://localhost:8080` in the Quest Browser. (Meta Quest Developer Hub can also set up the port forward.)
 
 ### Desktop preview
-Open the URL in Chrome or Edge and click **Desktop preview**: drag to look, WASD to move, click buttons,
+Open the URL in Chrome or Edge and click **Desktop preview**: drag to look, WASD to move, click a blue ring to use an object,
 Space to reset the view, click-and-hold a ring on the patient to examine, hold **T** to talk. To test VR on a desktop, use Meta's *Immersive Web Emulator* browser extension.
 
 ### Quality settings
@@ -156,8 +179,8 @@ clinical guidance:
 * decimal commas in Italian
 
 ### Controls in VR
-* **Point + trigger** (or **pinch** with hand tracking): press buttons on the workstation screen
-* **B / Y** (or grip away from the patient): bring the panel in front of you (it starts docked on the workstation on wheels)
+* **Point + trigger** (or **pinch** with hand tracking) at a blue ring: open that object's menu and choose an action
+* **B / Y** (or grip away from the patient) during the case: show a short status card (time, position, what has been done)
 * **Grip on a blue ring on the patient:** examine by touch (pulse, skin, capillary refill, chest)
 * **Hold A / X:** talk to the patient (when the talking patient is set up)
 * **Left thumbstick:** move · **Right thumbstick:** snap turn 30°
@@ -268,9 +291,13 @@ on each headset (last 500).
   "institution": "St Elsewhere ED", "cohort": "Band 5 preceptorship · Mar 2027",
   "resultsEndpoint": "https://script.google.com/macros/s/…/exec", "resultsKey": "…",
   "defaultLang": "en", "requireLearnerId": true, "coach": true, "speed": 1, "voice": true,
-  "scenarios": { "sepsis": { "minutes": 15, "deadlines": { "abx": 1800 } }, "stemi": { "enabled": false } }
+  "scenarios": {
+    "stemi": { "startPosition": "sit" },
+    "asthma": { "enabled": false }, "sepsis": { "enabled": false }, "anaphylaxis": { "enabled": false }
+  }
 }
 ```
+This is the Cuneo set-up: only the heart attack case is switched on, so the headset goes straight into it, and Roberto arrives sitting up. Use `"semi"` or `"flat"` for another arrival position, or add `?pos=flat` to the URL for a single session. When only one scenario is enabled and `requireLearnerId` is true, the learner enters their ID first and the case then starts.
 
 ---
 

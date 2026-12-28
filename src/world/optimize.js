@@ -39,10 +39,33 @@ export function optimizeStatic(root, dynamic = []) {
     mesh.castShadow = meshes[0].castShadow; mesh.receiveShadow = meshes[0].receiveShadow;
     mesh.name = `static:${meshes[0].material.name || 'mat'}`;
     mesh.userData.parts = parts;   // triangles per source object (used by the lightmap baker)
+    mesh.userData.partTags = meshes.map((m) => m.userData.tag || null);   // e.g. 'backrest', hidden at runtime
     root.add(mesh);
     for (const m of meshes) m.parent.remove(m);
     merged += meshes.length - 1;
   }
   let after = 0; root.traverse((o) => { if (o.isMesh) after++; });
   return { meshesBefore: before, meshesAfter: after, merged };
+}
+
+// Hide the source objects carrying a tag after batching and baking (both must see the
+// original geometry): unmerged meshes are hidden, merged triangles are collapsed. Used to
+// swap the baked backrest for a movable one. Triangle order survives the lightmap remap.
+export function hideTaggedParts(root, tag) {
+  let n = 0;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.userData.tag === tag) { o.visible = false; n++; return; }
+    const tags = o.userData.partTags, parts = o.userData.parts;
+    if (!tags || !parts || !tags.includes(tag)) return;
+    const g = o.geometry;
+    if (!g.index) { g.setIndex([...Array(g.attributes.position.count).keys()]); }
+    const idx = g.index.array; let tri = 0;
+    parts.forEach((count, k) => {
+      if (tags[k] === tag) { for (let j = tri * 3; j < (tri + count) * 3; j++) idx[j] = idx[tri * 3]; n++; }
+      tri += count;
+    });
+    g.index.needsUpdate = true;
+  });
+  return n;
 }

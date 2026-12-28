@@ -9,5 +9,18 @@
   "coach": true,
   "speed": 1,
   "voice": true,
-  "scenarios": {}
+  "scenarios": {
+    "stemi": {
+      "startPosition": "sit"
+    },
+    "asthma": {
+      "enabled": false
+    },
+    "sepsis": {
+      "enabled": false
+    },
+    "anaphylaxis": {
+      "enabled": false
+    }
+  }
 }

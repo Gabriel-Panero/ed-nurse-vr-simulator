@@ -48,6 +48,10 @@ export const POSTURES = {
   chest:    { recline: 20, slump: 4, shoulderUp: 0.1, handL: 'lap', handR: 'chest' },
   slumped:  { recline: 30, slump: 10, shoulderUp: 0, handL: 'lap', handR: 'thigh' },
   anxious:  { recline: 10, slump: 0, shoulderUp: 0.4, handL: 'lap', handR: 'neck' },
+  // heart attack journey: relaxed once the pain eases, sick (leaning forward, hand to mouth), faint (sagging back)
+  relaxed:  { recline: 27, slump: 3, shoulderUp: 0, handL: 'lap', handR: 'lap' },
+  nauseous: { recline: 4, slump: 10, shoulderUp: 0.25, handL: 'lap', handR: 'mouth' },
+  faint:    { recline: 34, slump: 12, shoulderUp: 0, handL: 'lap', handR: 'lap' },
 };
 
 export class Patient {
@@ -74,6 +78,8 @@ export class Patient {
     // "alive" layer: pain waves, sighs, swallows, breath-to-breath variation
     this.life = { wave: 0, waveT: -1, waveDur: 5, waveNext: 6, sighT: -1, sighNext: 14, swallowT: -1, swallowNext: 9, breathAmp: 1, breathAmpT: 1, cycle: 0 };
     this.pose = { ...POSTURES.upright };
+    // backrest angle from horizontal (deg): the torso lies back against it (sitting up, semi, flat)
+    this.bedAngle = TROLLEY.backAngleDeg;
     this.handTargets = { L: null, R: null };
     // reactions, idle behaviour and tools in use
     this.over = { hand: { L: null, R: null }, expr: [], tools: {}, look: null, deep: 0, nod: 0 };
@@ -446,6 +452,7 @@ export class Patient {
 
   // ------------------------------------------------------------------ behaviour API
   setSigns(s) { Object.assign(this.signs, s); }
+  setBed(angleDeg) { this.bedAngle = angleDeg; }
   // Jump the skin straight to the current signs (a patient who arrives grey and sweaty
   // should not fade in over the first seconds).
   snapSkin() {
@@ -582,7 +589,12 @@ export class Patient {
     this.cough -= dt;
 
     // ---- torso: pelvis tilt + spine curve
-    const recl = (P.recline - coughV * 14 - lf.wave * 8) * D2R;
+    // the torso rests on the backrest; leaning forward off it (pain, nausea) is only possible when sitting up
+    // (lying flat, the head and shoulders are propped on the pillow, so the torso stays a little raised)
+    const sitK = THREE.MathUtils.clamp((this.bedAngle - 12) / 52, 0, 1);
+    const onBack = 90 - this.bedAngle - 2 - (1 - sitK) * 9;   // torso angle when resting on the backrest
+    const lean = Math.min(1, (P.recline - 24)) * (0.3 + 0.7 * sitK);
+    const recl = THREE.MathUtils.clamp(onBack + lean - (coughV * 14 + lf.wave * 8) * (0.35 + 0.65 * sitK), -12, onBack + 1) * D2R;
     const torsoDir = _e.set(0, Math.cos(recl), -Math.sin(recl));
     this._aim(b.Pelvis, b.Spine, torsoDir);
     const sl = P.slump * D2R;

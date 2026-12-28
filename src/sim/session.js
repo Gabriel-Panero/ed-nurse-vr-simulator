@@ -18,6 +18,9 @@ export class Session {
     this.t = 0; this.running = true; this.ended = false; this.startedAt = new Date();
     this.lang = getLang();
     this.flags = { abcde: {}, asked: {}, acvpu: null, o2: null, monitor: false, iv: false, colleagueAsked: {}, colleagueQs: 0 };
+    // trolley position ('sit' | 'semi' | 'flat'): set by the instructor at the start, changed by the nurse
+    this.position = ['sit', 'semi', 'flat'].includes(this.opts.startPosition) ? this.opts.startPosition : (sc.startPosition || 'sit');
+    this.positions = [{ t: 0, pos: this.position, by: 'start' }];
     this.log = []; this.actions = []; this.obsRecords = []; this.newsAttempts = []; this.trend = []; this.safety = [];
     this.escalations = []; this.hinted = {}; this.busy = null;
     this.v = this.phys.snapshot();
@@ -62,6 +65,7 @@ export class Session {
     if (a.only && !a.only.includes(this.sc.id)) return { ok: false };
     if (this.busy) return { ok: false, why: t('why.busy'), busy: true };
     if (id === 'handover_cath' && this.flags.cathTeam == null) return { ok: false, why: t('why.cathTeam') };
+    if (id.startsWith('pos_') && this.position === id.slice(4)) return { ok: false, why: t('why.already') };
     if (id === 'handover_cath' && this.flags.departed != null) return { ok: false, why: t('why.departed') };
     if (a.needs === 'iv' && !this.flags.iv) return { ok: false, why: t('why.iv') };
     if (a.needs === 'monitor' && !this.flags.monitor) return { ok: false, why: t('why.monitor') };
@@ -159,6 +163,7 @@ export class Session {
       case 'fluid_balance': this.finding(sc.id === 'sepsis' ? t('s.fbSepsis') : t('s.fb')); break;
       case 'q_feel': case 'q_onset': case 'q_pain': case 'q_history': case 'q_meds': case 'q_allergy': case 'q_reassure': break;
       case 'position': this.finding(sc.id === 'anaphylaxis' ? t('s.posAnaph') : t('s.pos')); break;
+      case 'pos_sit': case 'pos_semi': case 'pos_flat': this.setPosition(id.slice(4), 'nurse'); break;
       case 'o2_nc': case 'o2_nrb': {
         const dev = id === 'o2_nc' ? 'nc' : 'nrb';
         if (this.v.spo2 >= 96 && !f.o2) { f.o2Unneeded = true; if (sc.id === 'stemi') this.warn(t('s.o2Unneeded')); }
@@ -208,6 +213,15 @@ export class Session {
     const res = this.sc.escalation[kind](this);
     this.escalations.push({ t: this.t, kind, quality: res.quality || 'ok', sbar });
     setTimeout(() => { this.say(res.text, 'staff'); }, 1200);
+  }
+
+  // Move the trolley backrest. The scenario decides what the new position does to him.
+  setPosition(pos, by = 'nurse') {
+    if (this.position === pos) return;
+    this.position = pos; this.positions.push({ t: this.t, pos, by });
+    this.hooks.onPosition && this.hooks.onPosition(pos);
+    const r = this.sc.onPosition ? this.sc.onPosition(this, pos, by) : null;
+    if (by === 'nurse') this.finding(r || t('s.pos_' + pos, { first: this.fname() }));
   }
 
   // The nurse hands the patient over to the receiving (cath lab) team, who may ask for what is missing.

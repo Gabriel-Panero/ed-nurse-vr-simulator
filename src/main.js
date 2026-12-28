@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildEnvironment } from './world/environment.js';
-import { optimizeStatic } from './world/optimize.js';
+import { optimizeStatic, hideTaggedParts } from './world/optimize.js';
 import { SPAWN, spawnYaw, placeWow } from './world/layout.js';
 import { applyBake } from './world/bake.js';
 import { PatientMonitor } from './world/monitor.js';
@@ -16,6 +16,8 @@ import { Speech } from './core/speech.js';
 import { VoiceBank } from './core/voicebank.js';
 import { Panel, Subtitle } from './ui/panel.js';
 import { renderMain } from './ui/screens.js';
+import { WorldUI } from './ui/world.js';
+import { buildSpots } from './ui/spots.js';
 import { Input } from './xr/input.js';
 import { Palpation } from './patient/palpation.js';
 import { RealtimePatient } from './ai/realtime.js';
@@ -84,18 +86,26 @@ const mouthAnchor = new THREE.Object3D(); scene.add(mouthAnchor); audio.attachPa
 patient.onCough = () => audio.cough();
 // the triage nurse who brings the patient in and hands over at the bedside (scenarios with sc.colleague)
 const colleague = new Colleague(scene, { low: LOW });
-const COLLEAGUE_POS = new THREE.Vector3(0.82, 0, 0.3);                    // across the trolley from the learner
-const COLLEAGUE_EXIT = [{ x: 0.5, z: 1.25 }, { x: 0.25, z: 2.3 }, { x: 0.1, z: 3.4 }];   // out through the bay opening
+const COLLEAGUE_POS = new THREE.Vector3(0.74, 0, -0.1);                   // across the trolley, in the nurse's view
+const COLLEAGUE_EXIT = [{ x: 0.72, z: 0.6 }, { x: 0.5, z: 1.25 }, { x: 0.25, z: 2.3 }, { x: 0.1, z: 3.4 }];   // out through the bay opening
 // the receiving nurse (cath lab) who walks in from the corridor to take the patient (sc.receiver)
 const receiver = new Colleague(scene, { low: LOW });
-const RECEIVER_PATH = [{ x: 0.1, z: 3.6 }, { x: 0.25, z: 2.3 }, { x: 0.5, z: 1.3 }, { x: 0.62, z: 0.98 }];
+const RECEIVER_PATH = [{ x: 0.1, z: 3.6 }, { x: 0.25, z: 2.3 }, { x: 0.55, z: 1.3 }, { x: 0.74, z: 0.65 }, { x: 0.74, z: 0.22 }];
 const speech = new Speech();
 // Cancelling speech also stops a handover that is being spoken (lines chained by callbacks).
 let talkToken = 0, subtitleOn = 'patient';
 { const cancel = speech.cancel.bind(speech); speech.cancel = () => { talkToken++; colleague.stopSpeaking(); cancel(); }; }
 const voices = new VoiceBank(audio); voices.load();
 
-function respawn() { rig.position.copy(SPAWN); rig.rotation.set(0, spawnYaw + (renderer.xr.isPresenting ? 0 : 0.28), 0); if (input) { input.yaw = rig.rotation.y; input.pitch = -0.14; } }
+// During the case the nurse starts at the foot of the trolley, facing the patient, with the
+// colleague on his right and the equipment on the left; the workstation stays out of the way
+// (SPAWN itself stays: the baked room places the workstation from it).
+const CASE_SPAWN = new THREE.Vector3(-0.3, 0, 1.22);
+const CASE_YAW = Math.atan2(-(0.05 - CASE_SPAWN.x), -(-0.6 - CASE_SPAWN.z));
+function respawn() {
+  const inCase = typeof app !== 'undefined' && (app.state === 'briefing' || app.state === 'running');
+  rig.position.copy(inCase ? CASE_SPAWN : SPAWN);
+  rig.rotation.set(0, inCase ? CASE_YAW : spawnYaw + (renderer.xr.isPresenting ? 0 : 0.28), 0); if (input) { input.yaw = rig.rotation.y; input.pitch = -0.14; } }
 
 // ------------------------------------------------------------------ UI panel docked on the workstation-on-wheels
 const panel = new Panel({ w: 1280, h: 800, worldWidth: 0.64 });
@@ -112,6 +122,41 @@ function dockPanel() {
   panel.mesh.position.set(0, Math.max(0, 0.2 * panelScale - 0.2) + 0.01 * (panelScale - 1), 0.004); panel.mesh.rotation.set(0, 0, 0);
 }
 dockPanel();
+// The workstation computer during the case: just a locked screen, like a real ED computer
+// (no menus on it; the nurse uses the objects in the bay).
+const record = (() => {
+  const p = new Panel({ w: 1280, h: 800, worldWidth: 0.64 });
+  p.mesh.visible = false; env.wow.screenAnchor.add(p.mesh); p.mesh.position.set(0, 0, 0.005);
+  let timer = 0;
+  const COL = { finding: '#5cc8ff', event: '#ffd166', warn: '#f2a33a', coach: '#b48cff', nurse: '#9fb0c2', patient: '#8fd18f', staff: '#c9a7ff', info: '#9fb0c2' };
+  p.render = (ui) => {
+    const S = app.session; if (!S) return;
+    if (!app.recordOpen) {
+      ui.rect(0, 0, 1280, 800, { fill: '#0a1420', r: 0 });
+      const d = new Date();
+      ui.text(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, 640, 380, { size: 120, weight: '300', color: '#5d7389', align: 'center' });
+      ui.text(t('rec.locked'), 640, 450, { size: 30, color: '#3d5266', align: 'center' });
+      return;
+    }
+    ui.rect(0, 0, 1280, 800, { fill: '#0d1b2a', r: 0 });
+    ui.rect(0, 0, 1280, 96, { fill: '#005eb8', r: 0 });
+    ui.text(t('rec.title'), 36, 62, { size: 36, weight: 'bold', color: '#ffffff' });
+    ui.text(fmtClock(S.t), 1244, 64, { size: 44, weight: 'bold', color: '#ffffff', align: 'right' });
+    ui.text(`${S.pname()} · ${S.sc.patient.age} · ${S.sc.patient.dob} · ${S.sc.patient.hospNo}`, 36, 146, { size: 32, weight: '600' });
+    const f = S.flags, yes = (v) => (v ? t('rec.yes') : '—');
+    const facts = [[t('rec.position'), t('w.pos_' + S.position)], [t('rec.monitor'), yes(f.monitor)], [t('rec.ecg'), f.ecg12 != null ? fmtClock(f.ecg12) : '—'], [t('rec.iv'), yes(f.iv)], [t('rec.allergy'), f.allergyKnown ? t('rec.checked') : '—']];
+    facts.forEach(([k, v], i) => { const x = 36 + i * 248; ui.text(k, x, 196, { size: 22, color: '#9fb0c2' }); ui.text(v, x, 230, { size: 26, weight: '600', maxW: 236 }); });
+    ui.rect(36, 254, 1208, 2, { fill: '#2b3b4c', r: 1 });
+    ui.text(t('rec.notes'), 36, 296, { size: 24, weight: 'bold', color: '#5cc8ff' });
+    const rows = S.log.filter((e) => e.type !== 'info').slice(-10);
+    rows.forEach((e, i) => {
+      const y = 342 + i * 44;
+      ui.text(fmtClock(e.t), 36, y, { size: 22, color: '#9fb0c2' });
+      ui.text(e.text, 130, y, { size: 22, color: COL[e.type] || '#eef3f8', maxW: 1110 });
+    });
+  };
+  return { update(dt, on) { p.mesh.visible = on && !!app.session && !!app.recordOpen; if (!p.mesh.visible) return; timer -= dt; if (timer <= 0) { timer = 1; p.invalidate(); } p.draw(); } };
+})();
 function summonPanel() {
   const head = camera.getWorldPosition(new THREE.Vector3());
   const yaw = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
@@ -136,7 +181,7 @@ async function ensureColleague(sc) {
   if (!c) { colleague.hide(); return; }
   app.loading = t('loadingPatient'); panel.invalidate();
   await colleague.load(c.avatar, 'assets/patients/', { scrubs: c.scrubs, badge: tx(c.badge), sheet: tx(c.sheet) });
-  colleague.placeAt(COLLEAGUE_POS, SPAWN);
+  colleague.placeAt(COLLEAGUE_POS, CASE_SPAWN);
   app.loading = null; renderer.shadowMap.needsUpdate = true; panel.invalidate();
 }
 
@@ -157,7 +202,7 @@ async function receiverArrives() {
   const sc = app.scenario, r = sc && sc.receiver, S = app.session; if (!r || !S) return;
   await receiver.load(r.avatar, 'assets/patients/', { scrubs: r.scrubs, badge: tx(r.badge), board: false });
   if (app.session !== S || S.ended) return;
-  receiver.arrive(RECEIVER_PATH, SPAWN);
+  receiver.arrive(RECEIVER_PATH, CASE_SPAWN);
   const wait = () => { if (app.session !== S) return; if (receiver.arrived) { patient.lookAt(receiver.headWorldPosition(), 1.5); staffSay(receiver, r, tx(r.greet)); } else setTimeout(wait, 200); };
   wait();
 }
@@ -203,7 +248,14 @@ async function say(text, who, key) {
 
 function hooks() {
   return {
-    onLog: () => panel.invalidate(),
+    onLog: (e) => {
+      panel.invalidate();
+      if (!worldOn() || !['finding', 'event', 'warn', 'coach'].includes(e.type)) return;
+      const S = app.session, lastA = S && S.actions.length ? ACTION[S.actions[S.actions.length - 1].id] : null;
+      const title = e.type === 'finding' ? (lastA ? aLabel(lastA) : '') : e.type === 'warn' ? t('w.warning') : e.type === 'coach' ? 'Coach' : t('w.event');
+      world.card(e.text, { title, tone: e.type, anchor: e.type === 'finding' ? world.lastAnchor : null });
+    },
+    onPosition: (pos) => setBedTarget(pos),
     onSay: (text, who, key) => { say(text, who, key); },
     onDevices: (d) => { patient.setDevices(d, env); audio.setOxygen(d.o2); renderer.shadowMap.needsUpdate = true; },
     onMonitor: (cmd) => { if (cmd === 'attach') monitor.attach(); if (cmd === 'nibp') { monitor.cycleNibp(); } if (cmd === 'silence') monitor.silence(app.session.t); },
@@ -220,7 +272,7 @@ function hooks() {
     onFluids: (on) => { if (on) env.iv.bagGroup.visible = true; },
     onCough: (n) => patient.doCough(n),
     onCue: (name) => { if (name === 'receiverArrives') receiverArrives(); },
-    onEnd: (d) => { aiClose(); app.debrief = d; app.state = 'debrief'; app.debriefTab = d.journey ? 'journey' : 'actions'; app.scroll = 0; app.modal = null; speech.cancel(); audio.alarm(null); saveResult(d); panel.invalidate(); },
+    onEnd: (d) => { aiClose(); app.debrief = d; app.state = 'debrief'; app.debriefTab = d.journey ? 'journey' : 'actions'; app.scroll = 0; app.modal = null; speech.cancel(); audio.alarm(null); saveResult(d); world.setEnabled(false); dockPanel(); if (renderer.xr.isPresenting) summonPanel(); else respawn(); panel.invalidate(); },
   };
 }
 
@@ -251,6 +303,15 @@ function openEcg() {
   const canvas = document.createElement('canvas');
   const draw = (reveal) => drawECG12(canvas, { hr: S.v.hr, stemi: e.stemi === 'anterior', name: S.pname(), dob: S.sc.patient.dob, interp: tx(e.interp), rhythm: tx(e.rhythm), showInterp: reveal, ectopy: (S.sc.signs(S, S.v).ectopy || 0) });
   draw(false);
+  if (worldOn()) {
+    let reveal = false;
+    world.showPaper({ canvas, title: `${t('ecg.title')} · ${S.pname()} · ${fmtClock(S.flags.ecg12 ?? S.t)}`, actions: [
+      { label: () => (reveal ? t('ecg.shown') : t('ecg.reveal')), onClick: () => { reveal = true; draw(true); world.refreshPaper(); } },
+      { label: () => t('ecg.show'), tone: 'primary', onClick: () => { world.closePaper(); worldAct.doAction('call_doctor'); } },
+      { label: () => t('w.putDown'), onClick: () => world.closePaper() },
+    ] });
+    return;
+  }
   app.modal = { type: 'ecg', canvas, reveal: false, draw }; panel.invalidate();
 }
 
@@ -259,8 +320,9 @@ function newSession(sc) {
   if (app.session) app.session.disposed = true;
   aiClose();
   const c = scCfg(sc.id);
-  app.session = new Session(sc, hooks(), { coach: app.settings.coach, speed: app.settings.speed, variant: app.variant[sc.id] || 0, minutes: c.minutes, deadlines: c.deadlines });
+  app.session = new Session(sc, hooks(), { coach: app.settings.coach, speed: app.settings.speed, variant: app.variant[sc.id] || 0, minutes: c.minutes, deadlines: c.deadlines, startPosition: params.get('pos') || c.startPosition });
   app.session.running = false;
+  setBedTarget(app.session.position, true);
 }
 function speakHandover(sc) {
   if (sc.colleague && colleague.visible) {
@@ -298,6 +360,7 @@ app.act = {
     patient.setSigns({ ...CALM, ...sc.signs(app.session, app.session.v) }); patient.snapSkin();
     app.showObjectives = false;
     app.state = 'briefing'; panel.invalidate();
+    if (app.scenario.colleague) respawn();   // the nurse steps up to the trolley
     speakHandover(sc);
   },
   nextVariant: async () => { const sc = app.scenario; app.variant[sc.id] = ((app.variant[sc.id] || 0) + 1) % sc.avatars.length; speech.cancel(); await app.act.selectScenario(sc.id); },
@@ -328,7 +391,7 @@ app.act = {
   answerNews: (v, correct) => { app.session.answerNews(v, correct); panel.invalidate(); },
   revealEcg: () => { const m = app.modal; if (m && m.type === 'ecg') { m.reveal = true; m.draw(true); panel.invalidate(); } },
   retry: () => app.act.selectScenario(app.scenario.id),
-  menu: () => { speech.cancel(); aiClose(); colleague.hide(); receiver.hide(); app.state = 'menu'; if (app.session) app.session.disposed = true; app.session = null; app.modal = null; resetBedside(); panel.invalidate(); },
+  menu: () => { speech.cancel(); aiClose(); colleague.hide(); receiver.hide(); setBedTarget('sit'); world.setEnabled(false); dockPanel(); app.state = 'menu'; if (app.session) app.session.disposed = true; app.session = null; app.modal = null; resetBedside(); panel.invalidate(); },
   toggle: (k) => {
     const s = app.settings;
     if (k === 'speed') s.speed = s.speed === 1 ? 2 : 1;
@@ -364,13 +427,45 @@ for (const b of document.querySelectorAll('[data-lang]')) b.addEventListener('cl
 let input = null;
 input = new Input(renderer, camera, rig, scene, renderer.domElement);
 input.targets = [panel.mesh];
-input.onSummon = () => (renderer.xr.isPresenting ? summonPanel() : respawn());
+// ------------------------------------------------------------------ in-world interaction (no screen during the case)
+const world = new WorldUI({ scene, camera, input, t });
+const worldOn = () => app.state === 'briefing' || app.state === 'running';
+input.onSummon = () => {
+  if (worldOn() && !app.modal) { if (!renderer.xr.isPresenting) respawn(); showStatus(); return; }
+  return renderer.xr.isPresenting ? summonPanel() : respawn();
+};
+// trolley backrest angle for each position, animated like an electric bed
+const BED_ANGLE = { sit: 64, semi: 45, flat: 10 };
+const bed = { angle: 64, target: 64 };
+function setBedTarget(pos, snap = false) { bed.target = BED_ANGLE[pos] ?? 64; if (snap) bed.angle = bed.target; }
+function fmtClock(s) { s = Math.max(0, Math.floor(s)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+function showStatus() {
+  const S = app.session; if (!S) return;
+  const last = [...S.log].reverse().find((e) => e.type === 'finding' || e.type === 'event');
+  world.card(t('w.statusText', { t: fmtClock(S.t), pos: t('w.pos_' + S.position), last: last ? last.text : '—' }), { title: `${S.pname()} · ${tx(S.sc.setting || S.sc.title)}`, tone: 'info' });
+}
+const worldAct = {
+  doAction: (id) => {
+    const S = app.session; if (!S) return;
+    world.lastAnchor = world.menuAnchor || null;
+    S.perform(id);          // medicines go straight through: allergy and ID checks are scored, not asked on a form
+  },
+  askColleague: (id) => app.act.askColleague(id),
+  start: () => app.act.start(),
+  repeatHandover: () => app.act.repeatHandover(),
+  openEcgPaper: () => openEcg(),
+  statusCard: () => showStatus(),
+  pause: () => app.act.pause(),
+  endCase: () => { if (app.session) app.session.end('user'); },
+};
+buildSpots({ world, env, patient, colleague, receiver, app, act: worldAct });
 input.onTalk = (down) => {
   if (!app.config.aiRelay || !app.session || app.state !== 'running' || app.modal) return;
   if (down) { if (!app.ai || !app.ai.connected) { aiEnsure(); return; } app.aiTalkMode = 'hold'; app.ai.pressTalk(); }
   else if (app.ai) app.ai.releaseTalk(aiPersona());
   panel.invalidate();
 };
+{ const open = world.openMenu.bind(world); world.openMenu = (spot, list) => { world.menuAnchor = world.anchorOf(spot); open(spot, list); }; }
 const palp = new Palpation({ scene, camera, input, audio, getApp: () => ({ patient, session: app.session, state: app.state, modal: app.modal }) });
 app.palp = palp; app.patient = patient;
 // Ask for the microphone while the learner is still on the landing page (a click), so
@@ -387,9 +482,18 @@ respawn();
 const vrButton = VRButton.createButton(renderer, { optionalFeatures: ['hand-tracking'] });
 vrButton.id = 'vr-button';
 document.getElementById('enter').appendChild(vrButton);
-renderer.xr.addEventListener('sessionstart', () => { app.xr = true; audio.start(); camera.position.set(0, 0, 0); respawn(); dockPanel(); panel.invalidate(); document.body.classList.add('in-xr'); });
+renderer.xr.addEventListener('sessionstart', () => { app.xr = true; audio.start(); camera.position.set(0, 0, 0); respawn(); dockPanel(); panel.invalidate(); document.body.classList.add('in-xr'); autoStart(); });
 renderer.xr.addEventListener('sessionend', () => { app.xr = false; camera.position.set(0, 1.62, 0); respawn(); dockPanel(); panel.invalidate(); document.body.classList.remove('in-xr'); });
-document.getElementById('desktop').addEventListener('click', () => { audio.start(); document.getElementById('overlay').classList.add('hidden'); });
+document.getElementById('desktop').addEventListener('click', () => { audio.start(); document.getElementById('overlay').classList.add('hidden'); autoStart(); });
+// Single-scenario build: with one scenario enabled, entering goes straight into the case (no menu).
+let readyResolve; const ready = new Promise((r) => { readyResolve = r; });
+function onlyScenario() { const en = SCENARIOS.filter((s) => app.act.enabled(s.id)); return en.length === 1 ? en[0] : null; }
+function autoStart() {
+  ready.then(() => {
+    const sc = onlyScenario();
+    if (sc && app.state === 'menu' && !app.loading && !(app.config.requireLearnerId && !app.learner)) app.act.selectScenario(sc.id);
+  });
+}
 setTimeout(() => { app.speechAvailable = speech.available; panel.invalidate(); }, 1500);
 window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 
@@ -472,10 +576,23 @@ function frame(time) {
     monitor.update(dt, null, 0);
     audio.update(dt, patient.breath, {});
   }
+  // trolley backrest follows the position (about 15° a second, like an electric bed)
+  if (Math.abs(bed.angle - bed.target) > 0.01) { bed.angle += THREE.MathUtils.clamp(bed.target - bed.angle, -15 * dt, 15 * dt); renderer.shadowMap.needsUpdate = true; }
+  env.trolley.dynBack.rotation.x = THREE.MathUtils.degToRad(bed.angle);
+  { const pl = env.trolley.dynBack.userData.pillow, k = THREE.MathUtils.clamp((bed.angle - 12) / 52, 0, 1); if (pl) { pl.scale.y = 0.62 + 0.38 * k; pl.position.y = 0.075 + 0.025 * k; } }
+  patient.setBed(bed.angle);
   patient.update(dt, camera);
   if (colleague.visible) colleague.update(dt, camera, patient.loaded ? patient.b.Head.getWorldPosition(tmpV2) : null);
   if (receiver.visible) receiver.update(dt, camera, patient.loaded ? patient.b.Head.getWorldPosition(tmpV2) : null);
   palp.update(dt);
+  // no screen during the case: the panel only shows for the menu, the debrief or a question that needs it
+  const wOn = worldOn();
+  if (world.enabled !== wOn) world.setEnabled(wOn);
+  panel.mesh.visible = !wOn || !!app.modal;
+  if (wOn && app.modal && !app.modalSummoned) { app.modalSummoned = true; summonPanel(); } else if (!app.modal && app.modalSummoned) { app.modalSummoned = false; dockPanel(); }
+  world.setBusy(S && S.busy && wOn ? { label: `${S.busy.label}…`, t0: S.busy.t0, dur: S.busy.dur, now: S.t, anchor: world.lastAnchor } : null);
+  world.update(dt);
+  record.update(dt, wOn);
   talkHud.update();
   if (patient.loaded) { patient.headWorldPosition(tmpV); mouthAnchor.position.copy(tmpV).add(new THREE.Vector3(0, -0.14, 0.08)); }
   env.update(dt);
@@ -516,10 +633,13 @@ renderer.setAnimationLoop(frame);
       if (app.bake) renderer.toneMappingExposure = (LOW ? 1.04 : 1.0) * (app.bake.meta.exposure || 1);
     } catch (e) { console.warn('[bake] not applied', e); }
   }
+  // the baked backrest is swapped for the movable one (patient positions)
+  hideTaggedParts(env.root, 'backrest'); env.trolley.dynBack.visible = true;
   const firstEnabled = SCENARIOS.find((s) => app.act.enabled(s.id)) || SCENARIOS[0];
   await ensureAvatar(firstEnabled.avatars[0].id);
-  window.__ready = true;
+  window.__ready = true; readyResolve();
 })();
 
 // test hooks for automated checks
-window.__app = app; window.__three = { renderer, scene, camera, rig, patient, colleague, receiver, env, monitor, input, THREE };
+window.__app = app; window.__world = world; window.__bed = bed;
+window.__three = { renderer, scene, camera, rig, patient, colleague, receiver, env, monitor, input, THREE };

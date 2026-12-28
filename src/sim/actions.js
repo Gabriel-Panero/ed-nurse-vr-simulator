@@ -44,6 +44,10 @@ export const ACTIONS = [
 
   // --- interventions
   A('position', 'treat', ['Position of comfort', 'Sit upright / support'], ['Posizione di comfort', 'Semiseduto/a, sostegno'], 4),
+  // trolley backrest (bed control): sitting up, semi-reclined 45°, lying flat
+  A('pos_sit', 'treat', ['Sit him up', 'Backrest up'], ['Mettilo seduto', 'Schienale alzato'], 5, { only: ['stemi'] }),
+  A('pos_semi', 'treat', ['Semi-reclined 45°', 'Position of comfort'], ['Semiseduto 45°', 'Posizione di comfort'], 5, { only: ['stemi'] }),
+  A('pos_flat', 'treat', ['Lie him flat', 'Backrest down'], ['Mettilo supino', 'Schienale abbassato'], 5, { only: ['stemi'] }),
   A('o2_nc', 'treat', ['O₂ nasal cannula', '2–4 L/min'], ['O₂ occhialini nasali', '2–4 L/min'], 6),
   A('o2_nrb', 'treat', ['O₂ non-rebreather', '15 L/min, reservoir mask'], ['O₂ maschera reservoir', '15 L/min, non-rebreather'], 6),
   A('o2_off', 'treat', ['Titrate / remove O₂', 'Back to room air'], ['Titola / sospendi O₂', 'Torna in aria ambiente'], 3),

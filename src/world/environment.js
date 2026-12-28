@@ -355,8 +355,12 @@ export function buildEnvironment(scene, opts = {}) {
   // opposite cubicle with its curtain drawn
   const opp = curtainPanel(2.6, 1.6, 41); opp.rotation.y = Math.PI; opp.position.set(3.4, 0, 4.15); root.add(opp);
 
+  // ------------------------------------------------------------------ equipment the nurse uses by touch (not baked)
+  refs.kit = buildKit(M);
+  root.add(refs.kit.group);
+
   // objects that move or change at runtime are kept out of static batching
-  refs.dynamic = [refs.clock.h, refs.clock.m, refs.clock.s, refs.monitor.screen, refs.iv.bagGroup, refs.flowmeter.ball];
+  refs.dynamic = [refs.clock.h, refs.clock.m, refs.clock.s, refs.monitor.screen, refs.iv.bagGroup, refs.flowmeter.ball, refs.trolley.dynBack, refs.kit.group];
 
   refs.update = (t) => {
     const d = new Date();
@@ -419,6 +423,13 @@ function buildTrolley(M) {
   pgeo.computeVertexNormals();
   const pillowMat = M.sheet.clone(); pillowMat.color = new THREE.Color('#eef1f4');
   const pillow = mesh(pgeo, pillowMat); pillow.position.set(0, 0.1, -0.66); pillow.rotation.x = -0.12; pivot.add(pillow);
+  // The baked backrest (with its pillow) cannot move. At runtime it is hidden (see hideTaggedParts)
+  // and this movable copy, lit in real time, follows the patient's position (sitting, semi, flat).
+  const dynBack = pivot.clone(true); dynBack.name = 'backrestMovable'; dynBack.visible = false;
+  dynBack.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.userData = {}; o.castShadow = true; o.receiveShadow = true; } });
+  dynBack.userData.pillow = dynBack.children[pivot.children.indexOf(pillow)];
+  pivot.traverse((o) => { if (o.isMesh) o.userData.tag = 'backrest'; });
+  g.add(dynBack);
 
   // side rails: far side up, nurse side lowered
   const railUp = new THREE.Group(); railUp.position.set(width / 2 + 0.035, seatTop + 0.18, hingeZ + 0.33);
@@ -436,7 +447,91 @@ function buildTrolley(M) {
   cyl02.add(cyl(0.025, 0.04, 0.08, M.plasticDark, 0, 0.25, 0));
   g.add(cyl02);
 
-  return { group: g, pivot, pillow, seatTop, hingeZ };
+  return { group: g, pivot, pillow, seatTop, hingeZ, dynBack };
+}
+
+// Equipment used by touch in the single-scenario build: ECG cart with a defibrillator,
+// procedure trolley with the medicine and cannulation trays, wall phone and the bed
+// control handset. Kept out of the lightmap so it can be added without rebaking.
+function buildKit(M) {
+  const g = new THREE.Group(); g.name = 'kit';
+  const white = M.plasticWhite, grey = M.plasticGrey, dark = M.plasticDark;
+  const castors = (grp, hw, hd) => { for (const sx of [-1, 1]) for (const sz of [-1, 1]) grp.add(cyl(0.03, 0.03, 0.025, M.rubber, sx * hw, 0.03, sz * hd).rotateZ(Math.PI / 2)); };
+
+  // ECG cart (12-lead machine on top, defibrillator on the lower shelf), nurse side near the chest
+  const ecg = new THREE.Group(); ecg.position.set(-1.02, 0, -0.42); ecg.rotation.y = deg(90);
+  ecg.add(box(0.46, 0.04, 0.4, grey, 0, 0.09, 0, { r: 0.012 })); castors(ecg, 0.19, 0.16);
+  for (const sx of [-1, 1]) ecg.add(cyl(0.014, 0.014, 0.86, M.alu, sx * 0.19, 0.52, -0.16));
+  ecg.add(box(0.48, 0.03, 0.42, white, 0, 0.5, 0, { r: 0.01 }));                       // lower shelf
+  ecg.add(box(0.5, 0.03, 0.42, white, 0, 0.94, 0, { r: 0.01 }));                       // top shelf
+  const machine = new THREE.Group(); machine.position.set(0, 0.955, 0.02);
+  machine.add(box(0.36, 0.07, 0.28, M.plasticWhite, 0, 0.035, 0, { r: 0.015 }));
+  const scr = new THREE.Group(); scr.position.set(0, 0.08, -0.08); scr.rotation.x = deg(-55);
+  scr.add(box(0.26, 0.17, 0.02, M.plasticBlack, 0, 0, 0, { r: 0.008 }));
+  const ecgScreenMat = new THREE.MeshBasicMaterial({ color: '#0b1a12', toneMapped: false });
+  const ecgScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.23, 0.14), ecgScreenMat); ecgScreen.position.z = 0.011; scr.add(ecgScreen);
+  machine.add(scr);
+  machine.add(box(0.2, 0.012, 0.06, dark, 0.04, 0.071, 0.09, { r: 0.004, cast: false }));     // keypad
+  machine.add(box(0.3, 0.01, 0.05, new THREE.MeshStandardMaterial({ color: '#f7f7f2', roughness: 0.8 }), 0, 0.04, 0.15, { cast: false })); // paper out
+  // lead bundle coiled on the side
+  const lead = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.008, 8, 24), new THREE.MeshStandardMaterial({ color: '#d9dde2', roughness: 0.5 }));
+  lead.rotation.x = Math.PI / 2; lead.position.set(0.15, 0.08, 0.02); machine.add(lead);
+  ecg.add(machine);
+  const defib = new THREE.Group(); defib.position.set(0, 0.515, 0.02);
+  defib.add(box(0.32, 0.2, 0.24, new THREE.MeshStandardMaterial({ color: '#f1b41c', roughness: 0.45 }), 0, 0.1, 0, { r: 0.02 }));
+  defib.add(box(0.2, 0.12, 0.01, M.plasticBlack, -0.03, 0.12, 0.121, { r: 0.004, cast: false }));
+  defib.add(box(0.05, 0.05, 0.012, new THREE.MeshStandardMaterial({ color: '#d32f2f', roughness: 0.4 }), 0.11, 0.08, 0.121, { r: 0.008, cast: false }));
+  const padsPack = box(0.14, 0.02, 0.1, new THREE.MeshStandardMaterial({ color: '#e8eef2', roughness: 0.6 }), 0, 0.21, 0.02, { r: 0.004 }); defib.add(padsPack);
+  ecg.add(defib);
+  g.add(ecg);
+
+  // procedure trolley next to the nurse: medicine tray and cannulation tray
+  const tro = new THREE.Group(); tro.position.set(-1.12, 0, 0.12); tro.rotation.y = deg(90);
+  tro.add(box(0.52, 0.025, 0.38, M.steel, 0, 0.88, 0, { r: 0.008 })); tro.add(box(0.52, 0.025, 0.38, M.steel, 0, 0.32, 0, { r: 0.008 }));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) tro.add(cyl(0.012, 0.012, 0.84, M.steel, sx * 0.24, 0.47, sz * 0.17, { seg: 10 }));
+  castors(tro, 0.22, 0.15);
+  const tray = (x, col) => { const t0 = new THREE.Group(); t0.position.set(x, 0.9, 0); t0.add(box(0.2, 0.025, 0.26, new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 }), 0, 0.012, 0, { r: 0.008 })); tro.add(t0); return t0; };
+  const medTray = tray(-0.12, '#cfe3f2'), ivTray = tray(0.13, '#e6e9ec');
+  // medicines: aspirin in a pot, GTN spray, morphine syringe
+  const aspirin = new THREE.Group(); aspirin.position.set(-0.05, 0.025, -0.06);
+  aspirin.add(cyl(0.022, 0.018, 0.04, new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.2, transmission: 0, transparent: true, opacity: 0.85 }), 0, 0.02, 0));
+  for (let i = 0; i < 3; i++) aspirin.add(cyl(0.006, 0.006, 0.003, new THREE.MeshStandardMaterial({ color: '#fafafa', roughness: 0.6 }), (i - 1) * 0.008, 0.006, 0.002));
+  medTray.add(aspirin);
+  const gtn = new THREE.Group(); gtn.position.set(0.05, 0.025, -0.05);
+  gtn.add(cyl(0.012, 0.012, 0.07, new THREE.MeshStandardMaterial({ color: '#c62828', roughness: 0.4 }), 0, 0.035, 0));
+  gtn.add(cyl(0.007, 0.007, 0.018, white, 0, 0.078, 0));
+  medTray.add(gtn);
+  const morphine = new THREE.Group(); morphine.position.set(0, 0.03, 0.07);
+  morphine.add(cyl(0.007, 0.007, 0.09, new THREE.MeshPhysicalMaterial({ color: '#f3f6f8', roughness: 0.1, transparent: true, opacity: 0.8 }), 0, 0, 0).rotateZ(Math.PI / 2));
+  morphine.add(cyl(0.0015, 0.0015, 0.03, M.chrome, 0.06, 0, 0).rotateZ(Math.PI / 2));
+  morphine.add(box(0.025, 0.012, 0.004, new THREE.MeshStandardMaterial({ color: '#7b1fa2', roughness: 0.5 }), -0.01, 0.009, 0, { cast: false }));
+  medTray.add(morphine);
+  // cannulation: cannula, tourniquet, blood tubes, glucometer
+  const cannula = new THREE.Group(); cannula.position.set(-0.04, 0.03, -0.06);
+  cannula.add(cyl(0.005, 0.005, 0.05, new THREE.MeshStandardMaterial({ color: '#ec407a', roughness: 0.4 }), 0, 0, 0).rotateZ(Math.PI / 2));
+  cannula.add(cyl(0.0012, 0.0012, 0.035, M.chrome, 0.04, 0, 0).rotateZ(Math.PI / 2));
+  ivTray.add(cannula);
+  ivTray.add(box(0.14, 0.004, 0.025, new THREE.MeshStandardMaterial({ color: '#1e88e5', roughness: 0.6 }), 0, 0.03, 0.0, { cast: false }));   // tourniquet
+  for (let i = 0; i < 3; i++) ivTray.add(cyl(0.006, 0.006, 0.07, new THREE.MeshStandardMaterial({ color: ['#c62828', '#7cb342', '#8e24aa'][i] }), 0.03 + i * 0.016, 0.03, 0.08).rotateX(Math.PI / 2));
+  const gluco = box(0.045, 0.02, 0.08, dark, -0.06, 0.035, 0.08, { r: 0.006 }); ivTray.add(gluco);
+  g.add(tro);
+
+  // wall phone (left wall, beside the sharps bin)
+  const phone = new THREE.Group(); phone.position.set(BAY.x0 + 0.03, 1.42, -0.45); phone.rotation.y = deg(90);
+  phone.add(box(0.12, 0.2, 0.04, M.plasticGrey, 0, 0, 0, { r: 0.01 }));
+  const handset = box(0.05, 0.19, 0.045, M.plasticBlack, -0.045, 0, 0.03, { r: 0.02 }); phone.add(handset);
+  phone.add(box(0.06, 0.08, 0.004, dark, 0.02, -0.02, 0.022, { cast: false }));
+  const plabel = label(() => [{ text: t('env.phone'), font: 'bold 40px Arial', color: '#ffffff' }], 0.1, 0.025, { bg: '#005eb8' }, 256); plabel.position.set(0, 0.125, 0.021); phone.add(plabel);
+  g.add(phone);
+
+  // bed control handset hanging on the near side rail
+  const bedCtl = new THREE.Group(); bedCtl.position.set(-0.405, 0.6, 0.0);
+  bedCtl.add(box(0.025, 0.14, 0.05, M.plasticWhite, 0, 0, 0, { r: 0.01 }));
+  ['#1e88e5', '#43a047', '#f9a825'].forEach((c, i) => bedCtl.add(box(0.004, 0.022, 0.03, new THREE.MeshStandardMaterial({ color: c, roughness: 0.4 }), -0.013, 0.04 - i * 0.032, 0, { cast: false })));
+  bedCtl.add(cyl(0.003, 0.003, 0.25, dark, 0.0, 0.18, 0.0, { seg: 6 }));
+  g.add(bedCtl);
+
+  return { group: g, ecg: { group: ecg, machine, screen: ecgScreen, defib, padsPack }, tray: { group: tro, aspirin, gtn, morphine, cannula, gluco }, phone, bedCtl };
 }
 
 function buildIVStand(M) {

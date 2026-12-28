@@ -103,7 +103,7 @@ export class Input {
       this.ray.ray.direction.set(0, 0, -1).applyMatrix4(_m);
       p.hit = this._intersect();
       p.line.scale.z = p.hit ? p.hit.distance : 1.5;
-      p.dot.visible = !!p.hit;
+      p.dot.visible = !!p.hit && !p.hit.panel.noDot;
       if (p.hit) { p.dot.position.copy(p.hit.point); p.dot.quaternion.copy(p.hit.panel.mesh.getWorldQuaternion(_q)); p.dot.position.addScaledVector(_v.set(0, 0, 1).applyQuaternion(_q), 0.002); anyHit = anyHit || p.hit; }
       // thumbsticks (xr-standard: axes[2], axes[3])
       const gp = p.source.gamepad; if (!gp) continue;
