@@ -4,9 +4,13 @@
 // accessory-muscle use, a gaze that follows the nurse, blinks, facial
 // expressions (pain, distress, anxiety, drowsiness), viseme lip-sync, cough,
 // rigors, skin signs and the clinical devices the nurse attaches.
+// v4 ("human-like" pass): wet corneas that catch the room lights, subsurface skin
+// shading, sweat concentrated on the forehead and upper lip, waves of pain (breath
+// held, grimace, head down, fist pressed to the sternum), sighs, swallowing when
+// nauseated, breath-to-breath variation and small living head movements.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createSkinUniforms, makeSkinMaterial } from './skin.js';
+import { createSkinUniforms, makeSkinMaterial, setSkinAttributes } from './skin.js';
 import { materials } from '../world/materials.js';
 import { TROLLEY } from '../world/environment.js';
 import { Cable } from './cable.js';
@@ -14,12 +18,12 @@ import { Cable } from './cable.js';
 export const AVATARS = {
   Female_Adult_02: { prefix: 'f002' },
   Female_Adult_17: { prefix: 'f006' },
-  Male_Adult_03: { prefix: 'm004' },
-  Male_Adult_13: { prefix: 'm010', noOpacity: true },
+  Male_Adult_03: { prefix: 'm004', scalp: true },   // scalp: balding head, the skin signs reach the top of the head
+  Male_Adult_13: { prefix: 'm010', noOpacity: true, scalp: true },
   Female_Adult_05: { prefix: 'f005' },
   Female_Adult_13: { prefix: 'f019' },
   Male_Adult_12: { prefix: 'm007', noOpacity: true },
-  Male_Adult_14: { prefix: 'm012', noOpacity: true },
+  Male_Adult_14: { prefix: 'm012', noOpacity: true, scalp: true },
 };
 
 const D2R = Math.PI / 180;
@@ -31,11 +35,11 @@ const smooth = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-
 const ease = (x) => x * x * (3 - 2 * x);
 
 // Grapheme -> Oculus viseme blendshape
-const VIS = { a: 'AA_VI_10_aa', e: 'AA_VI_11_E', i: 'AA_VI_12_I', y: 'AA_VI_12_I', o: 'AA_VI_13_O', u: 'AA_VI_14_U', w: 'AA_VI_14_U',
+export const VIS = { a: 'AA_VI_10_aa', e: 'AA_VI_11_E', i: 'AA_VI_12_I', y: 'AA_VI_12_I', o: 'AA_VI_13_O', u: 'AA_VI_14_U', w: 'AA_VI_14_U',
   p: 'AA_VI_01_PP', b: 'AA_VI_01_PP', m: 'AA_VI_01_PP', f: 'AA_VI_02_FF', v: 'AA_VI_02_FF', t: 'AA_VI_04_DD', d: 'AA_VI_04_DD',
   k: 'AA_VI_05_KK', g: 'AA_VI_05_KK', c: 'AA_VI_05_KK', q: 'AA_VI_05_KK', j: 'AA_VI_06_CH', s: 'AA_VI_07_SS', z: 'AA_VI_07_SS',
   x: 'AA_VI_07_SS', n: 'AA_VI_08_nn', l: 'AA_VI_08_nn', r: 'AA_VI_09_RR', h: 'AA_VI_10_aa' };
-const VISEMES = [...new Set(Object.values(VIS)), 'AA_VI_00_Sil', 'AA_VI_03_TH'];
+export const VISEMES = [...new Set(Object.values(VIS)), 'AA_VI_00_Sil', 'AA_VI_03_TH'];
 
 export const POSTURES = {
   // recline: torso angle back from vertical (deg). Hands: lap | knee | chest | neck | thigh
@@ -66,7 +70,9 @@ export class Patient {
     this.saccade = new THREE.Vector3(); this.saccadeTimer = 0; this.glanceAway = 0;
     this.speech = null; this.cough = 0; this.coughQueue = 0;
     this.morph = {}; this.vis = {};
-    this.signs = { rr: 16, hr: 80, distress: 0, pain: 0, anxiety: 0.2, drowsy: 0, cyanosis: 0, pallor: 0, flush: 0, hives: 0, sweat: 0, mottle: 0, rigor: 0, obstructive: 0, posture: 'upright' };
+    this.signs = { rr: 16, hr: 80, distress: 0, pain: 0, anxiety: 0.2, drowsy: 0, cyanosis: 0, pallor: 0, flush: 0, hives: 0, sweat: 0, mottle: 0, rigor: 0, obstructive: 0, posture: 'upright', painWaves: 0, nausea: 0 };
+    // "alive" layer: pain waves, sighs, swallows, breath-to-breath variation
+    this.life = { wave: 0, waveT: -1, waveDur: 5, waveNext: 6, sighT: -1, sighNext: 14, swallowT: -1, swallowNext: 9, breathAmp: 1, breathAmpT: 1, cycle: 0 };
     this.pose = { ...POSTURES.upright };
     this.handTargets = { L: null, R: null };
     // reactions, idle behaviour and tools in use
@@ -124,9 +130,10 @@ export class Patient {
       this.fwdLocal[k] = Z.clone().applyQuaternion(inv);
       this.upLocal[k] = Y.clone().applyQuaternion(inv);
     }
-    this._findLandmarks();
+    this._findLandmarks(cfg);
     this.headLocal = { mouth: this.b.Head.worldToLocal(this.lm.mouth.clone()), nose: this.b.Head.worldToLocal(this.lm.nose.clone()), ear: this.b.Head.worldToLocal(this.lm.headCentre.clone().add(new THREE.Vector3(-0.08, -0.02, 0.0))) };
     this._buildDevices();
+    this._buildEyes();
     // touch points for hands-on examination, stored in bone space (bind pose)
     {
       const { nose, chin, collar } = this.lm;
@@ -164,7 +171,7 @@ export class Patient {
     this.reset();
   }
 
-  _findLandmarks() {
+  _findLandmarks(cfg = {}) {
     const head = this.meshes.find((m) => m.userData.role === 'head');
     const body = this.meshes.find((m) => m.userData.role === 'body');
     const eye = this.b.LEye.getWorldPosition(new THREE.Vector3());
@@ -192,16 +199,25 @@ export class Patient {
     // per-vertex skin region (face, front of neck, ears) so hair and scalp never take on skin signs
     const ss = THREE.MathUtils.smoothstep;
     const ch = chin || nose.clone().add(new THREE.Vector3(0, -0.09, -0.02));
-    const reg = new Float32Array(pos.count);
+    const reg = new Float32Array(pos.count), sweat = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       head.getVertexPosition(i, v).applyMatrix4(head.matrixWorld);
-      const face = ss(v.z, headCentre.z - 0.005, headCentre.z + 0.03) * (1 - ss(v.y, eye.y + 0.032, eye.y + 0.058));
+      const face = ss(v.z, headCentre.z - 0.005, headCentre.z + 0.03) * (cfg.scalp ? 1 : 1 - ss(v.y, eye.y + 0.032, eye.y + 0.058));
+      // balding men: the whole crown is skin (the colour classifier still leaves grey or dark hair alone)
+      const crown = cfg.scalp ? ss(v.y, eye.y + 0.02, eye.y + 0.05) : 0;
       const neckR = (1 - ss(v.y, ch.y - 0.012, ch.y + 0.01)) * ss(v.z, headCentre.z - 0.07, headCentre.z - 0.02);
       const ear = ss(Math.abs(v.x), 0.058, 0.066) * (1 - ss(Math.abs(v.y - (eye.y - 0.02)), 0.025, 0.035)) * ss(v.z, headCentre.z - 0.04, headCentre.z - 0.02);
-      reg[i] = Math.min(1, Math.max(face, neckR, ear));
+      reg[i] = Math.min(1, Math.max(face, neckR, ear, crown));
+      // where sweat shows first: forehead, temples, upper lip and nose
+      const ax = Math.abs(v.x), front = ss(v.z, headCentre.z + 0.035, headCentre.z + 0.065);
+      const forehead = ss(v.y, eye.y + 0.012, eye.y + 0.026) * (1 - ss(v.y, eye.y + 0.06, eye.y + 0.08)) * (1 - ss(ax, 0.045, 0.062)) * front;
+      const temple = ss(v.y, eye.y - 0.004, eye.y + 0.01) * (1 - ss(v.y, eye.y + 0.045, eye.y + 0.06)) * ss(ax, 0.04, 0.05) * (1 - ss(ax, 0.066, 0.074));
+      const lip = ss(v.y, nose.y - 0.032, nose.y - 0.024) * (1 - ss(v.y, nose.y - 0.012, nose.y - 0.005)) * (1 - ss(ax, 0.02, 0.03)) * front;
+      const noseR = (1 - ss(ax, 0.01, 0.02)) * ss(v.y, nose.y - 0.012, nose.y) * (1 - ss(v.y, eye.y - 0.006, eye.y + 0.004)) * front;
+      sweat[i] = reg[i] * Math.min(1, Math.max(forehead, temple * 0.75, lip * 0.55, noseR * 0.4, 0.15));
     }
-    head.geometry.setAttribute('skinRegion', new THREE.BufferAttribute(reg, 1));
-    for (const m of this.meshes) if (m !== head) m.geometry.setAttribute('skinRegion', new THREE.BufferAttribute(new Float32Array(m.geometry.attributes.position.count).fill(m.userData.role === 'body' ? 1 : 0), 1));
+    setSkinAttributes(head, reg, sweat);
+    for (const m of this.meshes) if (m !== head) setSkinAttributes(m, m.userData.role === 'body' ? 1 : 0, m.userData.role === 'body' ? 0.1 : 0);
     this.lm = { nose, mouth: mouth || nose.clone().add(new THREE.Vector3(0, -0.035, -0.005)), chin: chin || nose.clone().add(new THREE.Vector3(0, -0.09, -0.02)), collar: collar || neck.clone().add(new THREE.Vector3(0, -0.09, 0.12)), headCentre, eye };
   }
 
@@ -306,6 +322,36 @@ export class Patient {
     this.mist = { points: pts, life: new Float32Array(N), vel: new Float32Array(N * 3), N };
   }
 
+  // Wet corneas: a thin glossy shell over each eyeball that only adds reflections
+  // (additive, black diffuse), so the eyes catch the ceiling panels and the examination
+  // light like real eyes do. Built at bind pose and parented to the eye bones.
+  _buildEyes() {
+    const head = this.meshes.find((m) => m.userData.role === 'head');
+    if (!head || !head.skeleton) return;
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0x000000, roughness: 0.035, metalness: 0, specularIntensity: 1, specularColor: 0xffffff, ior: 1.6,
+      envMapIntensity: 2.4, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const si = head.geometry.attributes.skinIndex, sw = head.geometry.attributes.skinWeight, v = new THREE.Vector3();
+    for (const e of ['LEye', 'REye']) {
+      const bone = this.b[e]; if (!bone) continue;
+      const bi = head.skeleton.bones.indexOf(bone);
+      const bp = bone.getWorldPosition(new THREE.Vector3());
+      const ds = [];
+      for (let i = 0; i < si.count; i++) {
+        let w = 0; for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === bi) w += sw.getComponent(i, k);
+        if (w > 0.9) ds.push(head.getVertexPosition(i, v).applyMatrix4(head.matrixWorld).distanceTo(bp));
+      }
+      ds.sort((a, b) => a - b);
+      const r = ds.length > 8 ? ds[ds.length >> 1] : 0.012;
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(r * 1.012, 36, 14, 0, Math.PI * 2, 0, 1.15), mat);
+      cap.name = 'cornea' + e; cap.renderOrder = 3; cap.castShadow = false; cap.receiveShadow = false; cap.userData.noBake = true;
+      const fwd = this.fwdLocal[e].clone().applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()));
+      cap.position.copy(bp); cap.quaternion.setFromUnitVectors(Y, fwd);
+      this.frame.add(cap); this.avatar.updateMatrixWorld(true); bone.attach(cap);
+    }
+  }
+
   // Hand-held / clinical tools shown while an action is being performed
   _buildTools() {
     const M = materials();
@@ -400,6 +446,13 @@ export class Patient {
 
   // ------------------------------------------------------------------ behaviour API
   setSigns(s) { Object.assign(this.signs, s); }
+  // Jump the skin straight to the current signs (a patient who arrives grey and sweaty
+  // should not fade in over the first seconds).
+  snapSkin() {
+    const U = this.skinU, s = this.signs;
+    U.uPallor.value = s.pallor || 0; U.uCyan.value = s.cyanosis || 0; U.uFlush.value = s.flush || 0;
+    U.uHives.value = s.hives || 0; U.uSweat.value = s.sweat || 0; U.uMottle.value = s.mottle || 0;
+  }
   speak(text, duration) { this.speech = { text: text.toLowerCase(), dur: Math.max(0.6, duration), t: 0 }; this.analyser = null; }
   speakAudio(analyser, duration) { this.analyser = analyser; this.speech = null; this.audioUntil = this.t + duration; }
   // live voice (AI patient): lip-sync follows the stream until endStream()
@@ -507,13 +560,20 @@ export class Patient {
     for (const [bone, q] of this.rest) bone.quaternion.copy(q);
     this.avatar.updateMatrixWorld(true);
 
-    // breathing cycle (obstructive disease: shorter inspiration, prolonged expiration)
+    // "alive" layer: waves of pain, sighs, swallows (see _life)
+    const lf = this.lf = this._life(dt);
+
+    // breathing cycle (obstructive disease: shorter inspiration, prolonged expiration);
+    // every breath is a little different, and breathing goes shallow and quick in a pain wave
     const deep = this.over.deep > this.t;
-    const rr = deep ? Math.min(12, Math.max(4, s.rr || 14)) : Math.max(4, s.rr || 14);
+    const rr = (deep ? Math.min(12, Math.max(4, s.rr || 14)) : Math.max(4, s.rr || 14)) * (1 + 0.35 * lf.wave);
     this.breathPhase += dt * rr / 60;
+    const cyc = Math.floor(this.breathPhase);
+    if (cyc !== this.life.cycle) { this.life.cycle = cyc; this.life.breathAmpT = 0.82 + Math.random() * 0.36; }
+    this.life.breathAmp = smooth(this.life.breathAmp, this.life.breathAmpT, 2, dt);
     const ph = this.breathPhase % 1, fi = 0.42 - 0.14 * s.obstructive;
     const breath = ph < fi ? ease(ph / fi) : 1 - ease((ph - fi) / (1 - fi));
-    const depth = (0.45 + s.distress * 0.9) * (deep ? 1.6 : 1);
+    const depth = (0.45 + s.distress * 0.9) * (deep ? 1.6 : 1) * this.life.breathAmp * (1 - 0.45 * lf.wave) * (1 + 1.3 * lf.sigh);
     this.breath = breath;
 
     // cough impulse
@@ -522,7 +582,7 @@ export class Patient {
     this.cough -= dt;
 
     // ---- torso: pelvis tilt + spine curve
-    const recl = (P.recline - coughV * 14) * D2R;
+    const recl = (P.recline - coughV * 14 - lf.wave * 8) * D2R;
     const torsoDir = _e.set(0, Math.cos(recl), -Math.sin(recl));
     this._aim(b.Pelvis, b.Spine, torsoDir);
     const sl = P.slump * D2R;
@@ -575,15 +635,18 @@ export class Patient {
       const prev = this.handTargets[side];
       this.handTargets[side] = prev ? prev.lerp(tgt, 1 - Math.exp(-3 * dt)) : tgt.clone();
       const sh = b[`${side}_UpperArm`].getWorldPosition(new THREE.Vector3());
-      const pole = sh.clone().add(_a.set(sx * 0.45, -0.35, -0.3));
+      const up2face = mode === 'mouth' || mode === 'face';
+      const pole = sh.clone().add(up2face ? _a.set(sx * 0.35, -0.6, 0.15) : _a.set(sx * 0.45, -0.35, -0.3));
       this._ik(b[`${side}_UpperArm`], b[`${side}_Forearm`], b[`${side}_Hand`], this.handTargets[side], pole);
       // wrist: fingers point forward and down onto the thigh/knee
-      const hd = (mode === 'mouth' || mode === 'face') ? _e.set(-sx * 0.6, 0.6, 0.45) : mode === 'forward' ? _e.set(-sx * 0.1, -0.15, 1) : mode === 'chest' ? _e.set(-sx * 0.9, 0.3, -0.1) : mode === 'neck' ? _e.set(-sx * 0.75, 0.55, -0.1) : mode === 'knee' ? _e.set(-sx * 0.15, -0.85, 0.5) : _e.set(-sx * 0.25, -0.55, 0.8);
+      // hand to mouth: fingers (holding the cup) point up to the lips
+      const toMouth = mode === 'mouth' ? b.Head.localToWorld(this.headLocal.mouth.clone()).sub(b[`${side}_Hand`].getWorldPosition(new THREE.Vector3())).normalize().add(_d.set(0, 0.6, 0)).normalize() : null;
+      const hd = toMouth ? _e.copy(toMouth) : mode === 'face' ? _e.set(-sx * 0.6, 0.6, 0.45) : mode === 'forward' ? _e.set(-sx * 0.1, -0.15, 1) : mode === 'chest' ? _e.set(-sx * 0.9, 0.3, -0.1) : mode === 'neck' ? _e.set(-sx * 0.75, 0.55, -0.1) : mode === 'knee' ? _e.set(-sx * 0.15, -0.85, 0.5) : _e.set(-sx * 0.25, -0.55, 0.8);
       this._aim(b[`${side}_Hand`], b[`${side}_Finger2`], hd);
       const cq = b.Spine2.getWorldQuaternion(new THREE.Quaternion());
-      const palmWant = (mode === 'chest' || mode === 'neck' || mode === 'face') ? this.fwdLocal.Spine2.clone().applyQuaternion(cq).negate() : new THREE.Vector3(sx * 0.25, -1, 0).normalize();
+      const palmWant = (mode === 'chest' || mode === 'neck' || mode === 'face') ? this.fwdLocal.Spine2.clone().applyQuaternion(cq).negate() : mode === 'mouth' ? new THREE.Vector3(-sx, 0.1, 0.2).normalize() : new THREE.Vector3(sx * 0.25, -1, 0).normalize();
       this._palm(side, palmWant);
-      this._curlFingers(side, mode === 'chest' ? 1.25 : mode === 'mouth' ? 1.15 : mode === 'neck' ? 0.6 : mode === 'forward' ? 0.3 : 0.55);
+      this._curlFingers(side, mode === 'chest' ? 1.25 + 0.2 * (this.lf ? this.lf.wave : 0) : mode === 'mouth' ? 1.15 : mode === 'neck' ? 0.6 : mode === 'forward' ? 0.3 : 0.55);
     }
 
 
@@ -616,11 +679,13 @@ export class Patient {
     const mouth = this.b.Head.localToWorld(this.headLocal.mouth.clone());
     const headFwd = this.fwdLocal.Head.clone().applyQuaternion(b.Head.getWorldQuaternion(new THREE.Quaternion()));
     switch (mode) {
-      case 'mouth': return mouth.addScaledVector(headFwd, 0.15).add(_a.set(-sx * 0.02, -0.04, 0));
-      case 'face': return mouth.addScaledVector(headFwd, 0.09).add(_a.set(-sx * 0.05, 0.0, 0));
+      // hand to mouth / face: come up in front of the chin from the body's front (not along the gaze,
+      // which sent the hand out to the side whenever he was looking at someone)
+      case 'mouth': { void headFwd; const m = mouth.addScaledVector(chestFwd, 0.08).addScaledVector(chestUp, -0.09); return m.add(_a.set(sx * 0.025, 0, 0)); }
+      case 'face': return mouth.addScaledVector(chestFwd, 0.08).add(_a.set(sx * 0.04, 0.0, 0));
       case 'forward': return chest.addScaledVector(chestFwd, 0.38).addScaledVector(chestUp, -0.18).add(_a.set(sx * 0.12, 0, 0));
       case 'knee': return knee.add(_a.set(-sx * 0.01, 0.085, -0.02));
-      case 'chest': return chest.addScaledVector(chestFwd, 0.16).addScaledVector(chestUp, 0.05).add(_a.set(sx * 0.02, 0, 0));
+      case 'chest': { const w = this.lf ? this.lf.wave : 0; return chest.addScaledVector(chestFwd, 0.16 - 0.018 * w).addScaledVector(chestUp, 0.05).add(_a.set(sx * 0.02 + Math.sin(this.t * 31) * 0.002 * w, 0, 0)); }
       case 'neck': {
         const n = b.Neck.getWorldPosition(new THREE.Vector3());
         const scratch = Math.sin(this.t * 2.2) * 0.012;
@@ -629,6 +694,36 @@ export class Patient {
       case 'thigh': return thigh.lerp(knee, 0.35).add(_a.set(sx * 0.07, 0.07, 0));
       default: return thigh.lerp(knee, 0.5).add(_a.set(-sx * 0.035, 0.1, 0));
     }
+  }
+
+  // Waves of ischaemic pain (signs.painWaves), sighs (anxiety) and swallowing (nausea).
+  // Returns smooth 0..1 envelopes used by the breathing, posture, head and face code.
+  _life(dt) {
+    const L = this.life, s = this.signs;
+    const env = (t, dur) => (t < 0 ? 0 : Math.sin(Math.min(1, t / dur) * Math.PI));
+    // pain wave: 4–7 s, every 12–35 s, more often when the pain is worse
+    if (s.painWaves > 0.05 && !this.speech) {
+      L.waveNext -= dt;
+      if (L.waveNext <= 0 && L.waveT < 0) { L.waveT = 0; L.waveDur = 4 + Math.random() * 3; L.waveNext = 12 + Math.random() * 23 * (1.3 - s.painWaves); }
+    }
+    if (L.waveT >= 0) { L.waveT += dt; if (L.waveT > L.waveDur) L.waveT = -1; }
+    const w = env(L.waveT, L.waveDur);
+    L.wave = Math.pow(w, 0.7) * Math.min(1, s.painWaves);
+    // sigh: one slow deep breath every 15–40 s when anxious
+    if (s.anxiety > 0.25 && L.waveT < 0 && !this.speech) {
+      L.sighNext -= dt;
+      if (L.sighNext <= 0 && L.sighT < 0) { L.sighT = 0; L.sighNext = 15 + Math.random() * 25; }
+    }
+    if (L.sighT >= 0) { L.sighT += dt; if (L.sighT > 4.2) L.sighT = -1; }
+    const sigh = env(L.sighT, 4.2);
+    // swallow: every 8–20 s when nauseated
+    if (s.nausea > 0.05 && L.waveT < 0 && !this.speech) {
+      L.swallowNext -= dt;
+      if (L.swallowNext <= 0 && L.swallowT < 0) { L.swallowT = 0; L.swallowNext = 8 + Math.random() * 12 * (1.4 - s.nausea); }
+    }
+    if (L.swallowT >= 0) { L.swallowT += dt; if (L.swallowT > 0.7) L.swallowT = -1; }
+    const swallow = env(L.swallowT, 0.7) * Math.min(1, s.nausea + 0.3);
+    return { wave: L.wave, sigh, swallow };
   }
 
   _look(dt, camera) {
@@ -644,6 +739,8 @@ export class Patient {
     this.glanceAway -= dt;
     const target = camPos.clone().add(this.saccade);
     if (this.glanceAway > 0) target.add(_a.set(0.6, -0.5, 0.8));
+    const lfw = this.lf ? this.lf.wave : 0;
+    if (lfw > 0.05) target.add(_a.set(0, -0.9 * lfw, 0));
     const lo = this.over.look;
     if (lo && lo.until > this.t) {
       if (lo.what === 'handL') b.L_Hand.getWorldPosition(target);
@@ -670,12 +767,22 @@ export class Patient {
     const q = new THREE.Quaternion().setFromUnitVectors(headFwd(), this.lookDir);
     this._rotWorld(b.Neck, IDQ.clone().slerp(q, 0.45));
     this._rotWorld(head, new THREE.Quaternion().setFromUnitVectors(headFwd(), this.lookDir));
+    // living head: small, slow, never-repeating movements; head drops in a pain wave; chin dips on a swallow
+    {
+      const lf = this.lf || { wave: 0, swallow: 0 }, t = this.t, n3 = (f, o) => Math.sin(t * f + o) * 0.5 + Math.sin(t * f * 2.31 + o * 1.7) * 0.3 + Math.sin(t * f * 5.13 + o * 0.3) * 0.2;
+      const hq = b.Head.getWorldQuaternion(_q1.clone());
+      const hf = this.fwdLocal.Head.clone().applyQuaternion(hq), hu = this.upLocal.Head.clone().applyQuaternion(hq);
+      const pitchAxis = hu.clone().cross(hf).normalize();
+      this._rotAxis(b.Head, pitchAxis, (n3(0.5, 1) * 0.9 + lf.wave * 9 + lf.swallow * 3) * D2R);
+      this._rotAxis(b.Head, hu, n3(0.37, 2) * 1.2 * D2R);
+      this._rotAxis(b.Head, hf, (n3(0.29, 3) * 0.8 + lf.wave * 3) * D2R);
+    }
     // eyes: track the camera within ±25° of the head direction
     const hf = headFwd();
     for (const e of ['LEye', 'REye']) {
       const eb = b[e]; if (!eb) continue;
       const ep = eb.getWorldPosition(new THREE.Vector3());
-      const d = camPos.clone().add(this.glanceAway > 0 ? _a.set(0.6, -0.5, 0.8) : _a.set(0, 0, 0)).sub(ep).normalize();
+      const d = camPos.clone().add(this.glanceAway > 0 ? _a.set(0.6, -0.5, 0.8) : _a.set(0, 0, 0)).add(new THREE.Vector3(0, -1.1 * lfw, 0)).sub(ep).normalize();
       const ang = d.angleTo(hf);
       if (ang > 0.44) d.copy(hf).lerp(d, 0.44 / ang).normalize();
       const cur = this.fwdLocal[e].clone().applyQuaternion(eb.getWorldQuaternion(new THREE.Quaternion()));
@@ -701,6 +808,17 @@ export class Patient {
       AK_46_MouthStretchLeft: 0.25 * s.distress * breath, AK_47_MouthStretchRight: 0.25 * s.distress * breath,
       AK_19_EyeSquintLeft: coughV * 0.8, AK_20_EyeSquintRight: coughV * 0.8,
     };
+    // pain wave: brows down, eyes screwed up, teeth clenched; sigh: lips part on the way out; swallow: lips press
+    const lf = this.lf || { wave: 0, sigh: 0, swallow: 0 }, wv = lf.wave;
+    if (wv > 0.001) {
+      W.AU_04_BrowLowerer = Math.max(W.AU_04_BrowLowerer, 0.95 * wv); W.AU_07_LidTightener = Math.max(W.AU_07_LidTightener, 0.9 * wv);
+      W.AU_09_NoseWrinkler = Math.max(W.AU_09_NoseWrinkler, 0.55 * wv); W.AU_10_UpperLipRaiser = Math.max(W.AU_10_UpperLipRaiser, 0.45 * wv);
+      W.AK_46_MouthStretchLeft = Math.max(W.AK_46_MouthStretchLeft, 0.5 * wv); W.AK_47_MouthStretchRight = Math.max(W.AK_47_MouthStretchRight, 0.5 * wv);
+      W.AK_19_EyeSquintLeft = Math.max(W.AK_19_EyeSquintLeft, 0.6 * wv); W.AK_20_EyeSquintRight = Math.max(W.AK_20_EyeSquintRight, 0.6 * wv);
+      W.AK_03_BrowInnerUp = Math.max(W.AK_03_BrowInnerUp, 0.35 * wv);
+    }
+    if (lf.sigh > 0.001 && breath < 0.6) { W.AU_25_LipsPart = Math.max(W.AU_25_LipsPart, 0.35 * lf.sigh); W.AK_25_JawOpen = Math.max(W.AK_25_JawOpen, 0.08 * lf.sigh); }
+    if (lf.swallow > 0.001) { W.AA_VI_01_PP = 0.6 * lf.swallow; W.AU_25_LipsPart = W.AU_25_LipsPart * (1 - lf.swallow); }
     // transient reaction expressions (wince, smile, open mouth)
     this.over.expr = this.over.expr.filter((e) => e.until > this.t);
     for (const e of this.over.expr) { const k = Math.sin(Math.min(1, (this.t - e.from) / (e.until - e.from)) * Math.PI); W[e.k] = Math.max(W[e.k] || 0, e.w * k); }
@@ -716,8 +834,8 @@ export class Patient {
     let blink = 0;
     if (this.blinkT >= 0) { const dur = 0.16 + s.drowsy * 0.25; this.blinkT += dt; blink = Math.sin(Math.min(1, this.blinkT / dur) * Math.PI); if (this.blinkT > dur) this.blinkT = -1; }
     const lidDroop = this.morph.AU_41_LidDroop || 0;
-    this.morph.AK_09_EyeBlinkLeft = Math.min(1, blink + lidDroop * 0.25);
-    this.morph.AK_10_EyeBlinkRight = Math.min(1, blink + lidDroop * 0.25);
+    this.morph.AK_09_EyeBlinkLeft = Math.min(1, blink + lidDroop * 0.25 + wv * 0.45);
+    this.morph.AK_10_EyeBlinkRight = Math.min(1, blink + lidDroop * 0.25 + wv * 0.45);
 
     // visemes from the current utterance
     for (const v of VISEMES) this.vis[v] = smooth(this.vis[v] || 0, 0, 18, dt);
@@ -756,7 +874,7 @@ export class Patient {
     T.pef.visible = on('pef');
     if (T.pef.visible) { T.pef.position.copy(mouth).addScaledVector(headFwd, 0.012); T.pef.quaternion.setFromUnitVectors(Z, headFwd); }
     T.cup.visible = on('cup');
-    if (T.cup.visible) { b.R_Hand.getWorldPosition(T.cup.position).addScaledVector(headUp, 0.03); T.cup.quaternion.identity(); }
+    if (T.cup.visible) { const w = b.R_Hand.getWorldPosition(new THREE.Vector3()); T.cup.position.copy(w).lerp(b.R_Finger2.getWorldPosition(_a), 0.55); T.cup.quaternion.identity(); }
     T.spray.visible = on('spray');
     if (T.spray.visible) { T.spray.position.copy(mouth).addScaledVector(headFwd, 0.06).addScaledVector(headUp, -0.01); T.spray.quaternion.setFromUnitVectors(Y, headFwd.clone().multiplyScalar(-1).add(headUp).normalize()); }
     T.thermo.visible = on('thermo');

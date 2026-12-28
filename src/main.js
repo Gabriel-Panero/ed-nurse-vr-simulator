@@ -10,6 +10,7 @@ import { applyBake } from './world/bake.js';
 import { PatientMonitor } from './world/monitor.js';
 import { drawECG12 } from './world/ecg12.js';
 import { Patient } from './patient/patient.js';
+import { Colleague } from './patient/colleague.js';
 import { AudioEngine } from './core/audio.js';
 import { Speech } from './core/speech.js';
 import { VoiceBank } from './core/voicebank.js';
@@ -81,7 +82,17 @@ const monitor = new PatientMonitor(env.monitor.screen, audio, { fps: LOW ? 15 : 
 const patient = new Patient(scene, { low: LOW });
 const mouthAnchor = new THREE.Object3D(); scene.add(mouthAnchor); audio.attachPatient(mouthAnchor);
 patient.onCough = () => audio.cough();
+// the triage nurse who brings the patient in and hands over at the bedside (scenarios with sc.colleague)
+const colleague = new Colleague(scene, { low: LOW });
+const COLLEAGUE_POS = new THREE.Vector3(0.82, 0, 0.3);                    // across the trolley from the learner
+const COLLEAGUE_EXIT = [{ x: 0.5, z: 1.25 }, { x: 0.25, z: 2.3 }, { x: 0.1, z: 3.4 }];   // out through the bay opening
+// the receiving nurse (cath lab) who walks in from the corridor to take the patient (sc.receiver)
+const receiver = new Colleague(scene, { low: LOW });
+const RECEIVER_PATH = [{ x: 0.1, z: 3.6 }, { x: 0.25, z: 2.3 }, { x: 0.5, z: 1.3 }, { x: 0.62, z: 0.98 }];
 const speech = new Speech();
+// Cancelling speech also stops a handover that is being spoken (lines chained by callbacks).
+let talkToken = 0, subtitleOn = 'patient';
+{ const cancel = speech.cancel.bind(speech); speech.cancel = () => { talkToken++; colleague.stopSpeaking(); cancel(); }; }
 const voices = new VoiceBank(audio); voices.load();
 
 function respawn() { rig.position.copy(SPAWN); rig.rotation.set(0, spawnYaw + (renderer.xr.isPresenting ? 0 : 0.28), 0); if (input) { input.yaw = rig.rotation.y; input.pitch = -0.14; } }
@@ -120,6 +131,37 @@ const app = {
 panel.render = (ui) => renderMain(ui, app);
 let avatarId = null;
 
+async function ensureColleague(sc) {
+  const c = sc.colleague;
+  if (!c) { colleague.hide(); return; }
+  app.loading = t('loadingPatient'); panel.invalidate();
+  await colleague.load(c.avatar, 'assets/patients/', { scrubs: c.scrubs, badge: tx(c.badge), sheet: tx(c.sheet) });
+  colleague.placeAt(COLLEAGUE_POS, SPAWN);
+  app.loading = null; renderer.shadowMap.needsUpdate = true; panel.invalidate();
+}
+
+// A member of staff says one line: lip-sync, subtitle above their head, then onDone (also if TTS never ends).
+function staffSay(person, cfg, text, onDone) {
+  if (!cfg || !person.visible) { if (onDone) onDone(); return 0; }
+  const tok = talkToken; let fired = false;
+  const done = () => { if (fired) return; fired = true; if (tok === talkToken && onDone) onDone(); };
+  const dur = speech.speak(text, { ...cfg.voice, lang: getLang() }, done);
+  setTimeout(done, (dur * 1.6 + 1.5) * 1000);
+  person.speak(text, dur);
+  subtitleOn = person === receiver ? 'receiver' : 'colleague';
+  subtitle.show(`${tx(cfg.name)} · ${tx(cfg.role)}`, text, 'staff', dur);
+  return dur;
+}
+const colleagueSay = (text, onDone) => staffSay(colleague, app.scenario && app.scenario.colleague, text, onDone);
+async function receiverArrives() {
+  const sc = app.scenario, r = sc && sc.receiver, S = app.session; if (!r || !S) return;
+  await receiver.load(r.avatar, 'assets/patients/', { scrubs: r.scrubs, badge: tx(r.badge), board: false });
+  if (app.session !== S || S.ended) return;
+  receiver.arrive(RECEIVER_PATH, SPAWN);
+  const wait = () => { if (app.session !== S) return; if (receiver.arrived) { patient.lookAt(receiver.headWorldPosition(), 1.5); staffSay(receiver, r, tx(r.greet)); } else setTimeout(wait, 200); };
+  wait();
+}
+
 async function ensureAvatar(id) {
   if (avatarId === id && patient.loaded) return;
   app.loading = t('loadingPatient'); panel.invalidate();
@@ -131,12 +173,19 @@ function resetBedside() {
   subtitle.mesh.visible = false; speech.cancel();
   monitor.reset(); audio.alarm(null); audio.setOxygen(null);
   env.iv.bagGroup.visible = false;
+  receiver.hide();
   patient.setDevices({ monitor: false, o2: null, iv: false, fluids: false }, env);
 }
 
 async function say(text, who, key) {
   const sc = app.scenario, S = app.session, lang = getLang();
   if (!S || !sc) return;                               // a delayed line from a session that has been closed
+  subtitleOn = 'patient';
+  // the receiving nurse answers in person when he is at the bedside
+  if (who === 'staff' && sc.receiver && receiver.visible && text.includes(tx(sc.receiver.name))) {
+    staffSay(receiver, sc.receiver, text.replace(/^[^"“]*["“]/, '').replace(/["”]\s*$/, ''));
+    return;
+  }
   const label = who === 'patient' ? S.fname() : t('team');
   const spoken = who === 'patient' ? text : text.replace(/^[^"“]*["“]/, '').replace(/["”]\s*$/, '');
   if (who === 'patient' && app.settings.voice && app.ai && app.ai.connected) { app.ai.sayLine(spoken, aiPersona()); return; }
@@ -170,7 +219,8 @@ function hooks() {
     onEcg: () => openEcg(),
     onFluids: (on) => { if (on) env.iv.bagGroup.visible = true; },
     onCough: (n) => patient.doCough(n),
-    onEnd: (d) => { aiClose(); app.debrief = d; app.state = 'debrief'; app.debriefTab = 'actions'; app.scroll = 0; app.modal = null; speech.cancel(); audio.alarm(null); saveResult(d); panel.invalidate(); },
+    onCue: (name) => { if (name === 'receiverArrives') receiverArrives(); },
+    onEnd: (d) => { aiClose(); app.debrief = d; app.state = 'debrief'; app.debriefTab = d.journey ? 'journey' : 'actions'; app.scroll = 0; app.modal = null; speech.cancel(); audio.alarm(null); saveResult(d); panel.invalidate(); },
   };
 }
 
@@ -213,6 +263,22 @@ function newSession(sc) {
   app.session.running = false;
 }
 function speakHandover(sc) {
+  if (sc.colleague && colleague.visible) {
+    // the triage nurse gives the SBAR handover herself, glancing at the patient and at her notes
+    speech.cancel();
+    const S = app.session, h = sc.handover, tok = talkToken;
+    const lines = ['S', 'B', 'A', 'R'].map((k) => S.fill(tx(h[k])));
+    const cues = [
+      () => { colleague.smile(1.8); colleague.lookAtFor('patient', 2.4); patient.lookAt(colleague.headWorldPosition(), 2.2); },
+      null,
+      () => colleague.lookAtFor('notes', 2.2),
+      () => colleague.lookAtFor('patient', 1.2),
+    ];
+    let i = 0;
+    const next = () => { if (tok !== talkToken || i >= lines.length || app.state !== 'briefing') return; const k = i++; if (cues[k]) cues[k](); colleagueSay(lines[k], () => setTimeout(next, 380)); };
+    setTimeout(next, 700);
+    return;
+  }
   if (!app.settings.voice) return;
   const S = app.session, h = sc.handover;
   speech.speak(`${S.fill(tx(h.S))} ${tx(h.B)} ${tx(h.A)}`, { gender: getLang() === 'it' && sc.id === 'sepsis' ? 'male' : 'female', rate: 1.05, lang: getLang() });
@@ -226,12 +292,31 @@ app.act = {
     resetBedside();
     const v = app.variant[id] || 0;
     await ensureAvatar(sc.avatars[v % sc.avatars.length].id);
+    await ensureColleague(sc);
     newSession(sc);
+    // the patient arrives already looking as ill as he is (no fade-in of pallor and sweat)
+    patient.setSigns({ ...CALM, ...sc.signs(app.session, app.session.v) }); patient.snapSkin();
+    app.showObjectives = false;
     app.state = 'briefing'; panel.invalidate();
     speakHandover(sc);
   },
   nextVariant: async () => { const sc = app.scenario; app.variant[sc.id] = ((app.variant[sc.id] || 0) + 1) % sc.avatars.length; speech.cancel(); await app.act.selectScenario(sc.id); },
-  start: () => { speech.cancel(); app.session.running = true; app.state = 'running'; app.tab = 'assess'; app.logScroll = 0; audio.start(); panel.invalidate(); aiEnsure(); },
+  start: () => {
+    speech.cancel(); app.session.running = true; app.state = 'running'; app.tab = 'assess'; app.logScroll = 0; audio.start(); panel.invalidate(); aiEnsure();
+    // the triage nurse says goodbye and walks back to triage
+    const c = app.scenario.colleague;
+    if (c && colleague.visible) colleagueSay(tx(c.leave), () => colleague.leave(COLLEAGUE_EXIT));
+  },
+  askColleague: (id) => {
+    if (!app.session || app.state !== 'briefing') return;
+    const ans = app.session.askColleague(id); if (!ans) return;
+    speech.cancel();
+    if (id === 'c_onset' || id === 'c_family') colleague.lookAtFor('patient', 1.5);
+    if (id === 'c_given') colleague.lookAtFor('notes', 1.5);
+    colleagueSay(ans);
+    panel.invalidate();
+  },
+  repeatHandover: () => { if (app.state === 'briefing') speakHandover(app.scenario); },
   pause: () => { app.session.running = !app.session.running; panel.invalidate(); },
   confirmEnd: () => { app.modal = { type: 'confirm', title: t('end.title'), text: t('end.text'), yes: t('end.yes'), danger: true, onYes: () => app.session.end('user') }; },
   perform: (id, confirmed = false) => {
@@ -243,7 +328,7 @@ app.act = {
   answerNews: (v, correct) => { app.session.answerNews(v, correct); panel.invalidate(); },
   revealEcg: () => { const m = app.modal; if (m && m.type === 'ecg') { m.reveal = true; m.draw(true); panel.invalidate(); } },
   retry: () => app.act.selectScenario(app.scenario.id),
-  menu: () => { speech.cancel(); aiClose(); app.state = 'menu'; if (app.session) app.session.disposed = true; app.session = null; app.modal = null; resetBedside(); panel.invalidate(); },
+  menu: () => { speech.cancel(); aiClose(); colleague.hide(); receiver.hide(); app.state = 'menu'; if (app.session) app.session.disposed = true; app.session = null; app.modal = null; resetBedside(); panel.invalidate(); },
   toggle: (k) => {
     const s = app.settings;
     if (k === 'speed') s.speed = s.speed === 1 ? 2 : 1;
@@ -267,7 +352,12 @@ function applyLanding() {
   document.documentElement.lang = getLang() === 'it' ? 'it' : 'en-GB';
   for (const b of document.querySelectorAll('[data-lang]')) b.classList.toggle('on', b.dataset.lang === getLang());
 }
-onLang(() => { applyLanding(); panel.invalidate(); if (app.state === 'briefing') { speech.cancel(); speakHandover(app.scenario); } });
+onLang(() => {
+  applyLanding(); panel.invalidate();
+  const c = app.scenario && app.scenario.colleague;
+  if (c && colleague.loaded) { colleague.setBadge(tx(c.badge)); colleague.setSheet(tx(c.sheet)); }
+  if (app.state === 'briefing') { speech.cancel(); speakHandover(app.scenario); }
+});
 for (const b of document.querySelectorAll('[data-lang]')) b.addEventListener('click', () => setLang(b.dataset.lang));
 
 // ------------------------------------------------------------------ input + XR
@@ -365,8 +455,8 @@ const talkHud = (() => {
 // ------------------------------------------------------------------ loop
 const timer = new THREE.Timer();
 let uiTimer = 0, frameNo = 0;
-const tmpV = new THREE.Vector3();
-const CALM = { posture: 'upright', distress: 0, anxiety: 0.15, pain: 0, drowsy: 0, cyanosis: 0, pallor: 0, flush: 0, hives: 0, sweat: 0, rigor: 0, obstructive: 0, rr: 14, hr: 78 };
+const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3();
+const CALM = { posture: 'upright', distress: 0, anxiety: 0.15, pain: 0, drowsy: 0, cyanosis: 0, pallor: 0, flush: 0, hives: 0, sweat: 0, mottle: 0, rigor: 0, obstructive: 0, tremor: 0, painWaves: 0, nausea: 0, rr: 14, hr: 78 };
 function frame(time) {
   timer.update(time);
   const dt = Math.min(0.1, timer.getDelta());
@@ -374,7 +464,7 @@ function frame(time) {
   if (S) {
     if (S.running && !app.modal) S.update(dt);
     const signs = S.sc.signs(S, S.v);
-    patient.setSigns({ ...signs, rr: S.v.rr, hr: S.v.hr });
+    patient.setSigns({ ...CALM, ...signs, rr: S.v.rr, hr: S.v.hr });   // signs a scenario does not set fall back to calm
     monitor.update(dt, S, patient.breath);
     audio.update(dt, patient.breath, signs);
   } else {
@@ -383,13 +473,20 @@ function frame(time) {
     audio.update(dt, patient.breath, {});
   }
   patient.update(dt, camera);
+  if (colleague.visible) colleague.update(dt, camera, patient.loaded ? patient.b.Head.getWorldPosition(tmpV2) : null);
+  if (receiver.visible) receiver.update(dt, camera, patient.loaded ? patient.b.Head.getWorldPosition(tmpV2) : null);
   palp.update(dt);
   talkHud.update();
   if (patient.loaded) { patient.headWorldPosition(tmpV); mouthAnchor.position.copy(tmpV).add(new THREE.Vector3(0, -0.14, 0.08)); }
   env.update(dt);
   uiTimer -= dt; if (uiTimer <= 0 && (app.state === 'running' || app.modal?.type === 'keypad')) { uiTimer = LOW ? 1 : 0.5; panel.invalidate(); }
   panel.draw();
-  if (patient.loaded) {
+  const speaker = subtitleOn === 'colleague' ? colleague : subtitleOn === 'receiver' ? receiver : null;
+  if (speaker && speaker.visible) {
+    const hp = speaker.headWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.12, 0));
+    const toCam = camera.getWorldPosition(new THREE.Vector3()).sub(hp).setY(0).normalize();
+    subtitle.update(dt, camera, hp.addScaledVector(toCam, 0.25));
+  } else if (patient.loaded) {
     const hp = patient.headWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.2, 0));
     const toCam = camera.getWorldPosition(new THREE.Vector3()).sub(hp).setY(0).normalize();
     subtitle.update(dt, camera, hp.addScaledVector(toCam, 0.3));
@@ -425,4 +522,4 @@ renderer.setAnimationLoop(frame);
 })();
 
 // test hooks for automated checks
-window.__app = app; window.__three = { renderer, scene, camera, rig, patient, env, monitor, input, THREE };
+window.__app = app; window.__three = { renderer, scene, camera, rig, patient, colleague, receiver, env, monitor, input, THREE };

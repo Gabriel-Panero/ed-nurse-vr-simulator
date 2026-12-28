@@ -17,7 +17,7 @@ export class Session {
     this.phys = new Physiology(sc);
     this.t = 0; this.running = true; this.ended = false; this.startedAt = new Date();
     this.lang = getLang();
-    this.flags = { abcde: {}, asked: {}, acvpu: null, o2: null, monitor: false, iv: false };
+    this.flags = { abcde: {}, asked: {}, acvpu: null, o2: null, monitor: false, iv: false, colleagueAsked: {}, colleagueQs: 0 };
     this.log = []; this.actions = []; this.obsRecords = []; this.newsAttempts = []; this.trend = []; this.safety = [];
     this.escalations = []; this.hinted = {}; this.busy = null;
     this.v = this.phys.snapshot();
@@ -52,12 +52,17 @@ export class Session {
   warn(text) { this.safety.push({ t: this.t, text }); return this._push('warn', text); }
   say(text, who = 'patient', key = null) { if (this.disposed) return; this._push(who === 'patient' ? 'patient' : 'staff', text); this.hooks.onSay && this.hooks.onSay(text, who, key); }
   cough(n) { this.hooks.onCough && this.hooks.onCough(n); }
+  // a staging cue for the app (people arriving or leaving)
+  cue(name) { if (!this.disposed) this.hooks.onCue && this.hooks.onCue(name); }
   devices() { this.hooks.onDevices && this.hooks.onDevices({ monitor: this.flags.monitor, o2: this.flags.nebUntil > this.t ? 'neb' : this.flags.o2, iv: this.flags.iv, fluids: !!this.flags.fluidsRunning }); }
 
   // ------------------------------------------------------------- actions
   canDo(id) {
     const a = ACTION[id]; if (!a) return { ok: false };
+    if (a.only && !a.only.includes(this.sc.id)) return { ok: false };
     if (this.busy) return { ok: false, why: t('why.busy'), busy: true };
+    if (id === 'handover_cath' && this.flags.cathTeam == null) return { ok: false, why: t('why.cathTeam') };
+    if (id === 'handover_cath' && this.flags.departed != null) return { ok: false, why: t('why.departed') };
     if (a.needs === 'iv' && !this.flags.iv) return { ok: false, why: t('why.iv') };
     if (a.needs === 'monitor' && !this.flags.monitor) return { ok: false, why: t('why.monitor') };
     if (id === 'news2' && !this.obsRecords.length) return { ok: false, why: t('why.obs') };
@@ -180,6 +185,7 @@ export class Session {
       case 'call_doctor': this._escalate('doctor'); break;
       case 'call_nic': this._escalate('nic'); break;
       case 'call_2222': this._escalate('emergency'); break;
+      case 'handover_cath': this._cathHandover(); break;
       default: if (a.tab === 'meds') this._giveMed(id);
     }
     this.hooks.onAction && this.hooks.onAction(id, 'complete', 0);
@@ -202,6 +208,32 @@ export class Session {
     const res = this.sc.escalation[kind](this);
     this.escalations.push({ t: this.t, kind, quality: res.quality || 'ok', sbar });
     setTimeout(() => { this.say(res.text, 'staff'); }, 1200);
+  }
+
+  // The nurse hands the patient over to the receiving (cath lab) team, who may ask for what is missing.
+  _cathHandover() {
+    const h = this.sc.cathHandover(this);
+    this._push('nurse', t('s.sbar', { x: h.text }));
+    this.flags.cathHandoverQuality = h.quality;
+    this.escalations.push({ t: this.t, kind: 'handover', quality: h.quality });
+    setTimeout(() => {
+      if (this.disposed) return;
+      this.say(h.reply, 'staff');
+      this.flags.departed = this.t;
+      this.event(t('s.departed', { first: this.fname() }), 'event');
+    }, 1200);
+  }
+
+  // A question to the colleague who handed over (before she leaves). Returns her answer.
+  askColleague(id) {
+    const c = this.sc.colleague; if (!c) return null;
+    const q = c.questions.find((x) => x.id === id); if (!q) return null;
+    this.flags.colleagueQs++;
+    if (this.flags.colleagueAsked[id] == null) this.flags.colleagueAsked[id] = this.t;
+    this._push('nurse', tx(q.q));
+    const ans = this.fill(tx(q.a));
+    this._push('staff', `${tx(c.name)}: "${ans}"`);
+    return ans;
   }
 
   sbar() {
@@ -269,8 +301,9 @@ export class Session {
     const domains = {};
     for (const i of items) { const d = (domains[i.domain] ||= { got: 0, max: 0 }); d.got += i.score; d.max += i.weight; }
     const finalNews = this.newsNow().total;
-    const outcome = this.endReason === 'periarrest' ? 'peri' : finalNews < this.initialNews - 2 ? 'improving' : finalNews > this.initialNews + 1 ? 'deteriorating' : 'unchanged';
-    return { pct, items, avoid, domains, safety: this.safety, trend: this.trend, outcome, finalNews, initialNews: this.initialNews, t: this.t, reason: this.endReason, criticalMissed: items.filter((i) => i.critical && i.t == null) };
+    const outcome = this.endReason === 'periarrest' ? 'peri' : this.endReason === 'transfer' ? 'transfer' : finalNews < this.initialNews - 2 ? 'improving' : finalNews > this.initialNews + 1 ? 'deteriorating' : 'unchanged';
+    const journey = this.sc.journey ? this.sc.journey.map((j) => ({ id: j.id, label: j.label, target: j.target, t: j.at(this) ?? null })) : null;
+    return { pct, items, avoid, domains, journey, safety: this.safety, trend: this.trend, outcome, finalNews, initialNews: this.initialNews, t: this.t, reason: this.endReason, criticalMissed: items.filter((i) => i.critical && i.t == null) };
   }
 
   // Compact, language-independent record for the instructor dashboard.
@@ -283,6 +316,7 @@ export class Session {
       newsStart: D.initialNews, newsEnd: D.finalNews, coach: !!this.opts.coach, speed: this.opts.speed || 1,
       items: D.items.map((i) => ({ id: i.id, t: i.t == null ? null : Math.round(i.t), onTime: i.onTime, critical: !!i.critical, by: i.by })),
       avoid: D.avoid.filter((a) => a.hit).map((a) => a.id),
+      ...(D.journey ? { journey: D.journey.map((j) => [j.id, j.t == null ? null : Math.round(j.t)]) } : {}),
       safety: D.safety.map((s) => ({ t: Math.round(s.t), text: s.text })),
       actions: this.actions.map((a) => (a.voice ? [a.id, Math.round(a.t), 'voice'] : a.hands ? [a.id, Math.round(a.t), 'hands'] : [a.id, Math.round(a.t)])),
       dialogue: this.log.filter((e) => e.type === 'nurse' || e.type === 'patient').slice(-120).map((e) => [Math.round(e.t), e.type === 'nurse' ? 'N' : 'P', String(e.text).slice(0, 400)]),

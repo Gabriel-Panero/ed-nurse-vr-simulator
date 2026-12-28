@@ -1,5 +1,6 @@
 // Catalogue of nursing actions available in every scenario, grouped into the
 // tabs of the bedside workstation (bilingual: UK English / Italian).
+// only: [scenario ids] = action shown only in those scenarios.
 // rx: 'pgd' = nurse protocol (UK PGD / Italian protocollo aziendale), 'rx' = needs a prescriber,
 //     'emergency' = life-saving medicine that can be given without waiting for a prescriber.
 import { tx } from '../i18n/i18n.js';
@@ -70,6 +71,8 @@ export const ACTIONS = [
   A('call_doctor', 'escalate', ['Call ED doctor (SBAR)', 'Urgent medical review'], ['Chiama il medico (SBAR)', 'Valutazione medica urgente'], 10),
   A('call_nic', 'escalate', ['Inform nurse in charge', 'Request help / support'], ['Avvisa il coordinatore', 'Chiedi aiuto / supporto'], 5),
   A('call_2222', 'escalate', ['Emergency call 2222', 'Resus / medical emergency team'], ['Chiamata d\'emergenza', 'Team MET / rianimatore'], 6),
+  // only in scenarios where a receiving team comes for the patient
+  A('handover_cath', 'escalate', ['Hand over to the cath lab', 'SBAR to the receiving team'], ['Consegna all\'emodinamica', 'SBAR all\'équipe ricevente'], 12, { only: ['stemi'] }),
 ];
 
 export const ACTION = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));

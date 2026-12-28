@@ -5,6 +5,12 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
+**Version 4 (Cuneo MVP)** focuses on one tailor-made case: **a severe heart attack followed through the patient's whole journey** in a Pronto Soccorso in Cuneo, Italy.
+* **The triage nurse hands over in person.** Giulia stands at the bedside in scrubs with the triage sheet and gives the SBAR handover aloud (lip-synced, with subtitles above her head). She glances at the patient and her notes while she talks. Before she goes back to triage you can ask her five questions (onset time, medicines given, allergies, family, read-back). Then she walks out of the bay.
+* **The full journey, start to finish.** Assessment, 12-lead ECG within 10 minutes, STEMI recognised, cath lab activated, aspirin and nitrate, IV and pads. Then the **cath lab nurse, Marco, walks in from the corridor** and you hand Roberto over with SBAR. Marco asks for whatever you left out, and the patient leaves for the cath lab.
+* **A Journey tab in the debrief** shows each stage on a timeline against its target: arrival, first contact, ECG, cath lab activation, aspirin, team arrival, handover and departure.
+* **A more human-like patient** (see *Realistic rendering*): skin that scatters light instead of looking like plastic, an ashen-grey face, sweat beading on the forehead and upper lip, wet eyes that catch the room lights, waves of chest pain (breath held, grimace, head down, fist pressed to the sternum), sighs, swallowing from nausea, uneven breathing and small living head movements.
+
 **Version 3** adds:
 * **A patient you can talk to.** Hold A / X and speak. An AI patient answers in a realistic voice, in English or Italian, and replies according to how ill they are at that moment.
 * **Examining by touch.** Feel the radial and carotid pulse (the controller vibrates at the live heart rate), skin temperature and sweat, capillary refill and chest movement.
@@ -32,7 +38,7 @@ affiliated with or endorsed by Oxford Medical Simulation.
 |---|---|---|
 | **Acute severe asthma** | Megan Hughes, 29 F (alt. Chloe Bennett) · IT: Martina Rossi / Sara Conti | ABCDE, PEF severity, O₂ to 94–98%, O₂-driven salbutamol + ipratropium, steroids, NEWS2, SBAR. Tires and develops a silent chest if untreated. She has **aspirin-sensitive asthma**. |
 | **Sepsis (pneumonia)** | Arthur Pennington, 76 M (alt. Kenneth Walsh) · IT: Giuseppe Bianchi / Franco Moretti | Red-flag sepsis with new confusion, Sepsis Six within the hour, **penicillin allergy** check before antibiotics, cultures before antibiotics, lactate ≥4, critical care referral. |
-| **Chest pain: STEMI** | Graham Fletcher, 58 M (alt. Daniel Boateng) · IT: Roberto Colombo | 12-lead ECG within 10 min (anterior STEMI is generated on the ECG), immediate escalation to primary PCI, aspirin, GTN safety, avoid routine O₂. Shows that a **low NEWS2 can be falsely reassuring**. |
+| **Heart attack: triage to cath lab (Cuneo MVP, featured)** | Roberto Colombo, 58 M (alt. Giorgio Bertola), same names in both languages | Face-to-face handover from triage nurse Giulia (ask, clarify, read back), 12-lead ECG within 10 min (anterior STEMI is generated on the ECG), immediate escalation and cath-lab activation, aspirin, GTN safety, oxygen only if SpO₂ < 90% (ESC), IV and pads before transfer, then a structured SBAR handover to cath lab nurse Marco. A **low NEWS2 can be falsely reassuring**. Italian practice (ESC 2023, Italian 5-code triage) in both languages. |
 | **Anaphylaxis** | Sophie Clarke, 31 F (alt. Hannah Price) · IT: Chiara Ferri / Elena Galli | Early 2222 call, IM adrenaline 500 mcg without delay, high-flow O₂, fluid bolus, repeat adrenaline at 5 min, why antihistamines and steroids are no longer first-line (RCUK 2021), biphasic reaction. |
 
 Each scenario has two patient variants (press **⟳** on the handover screen) and includes a handover in SBAR form, learning objectives, a physiology model that
@@ -59,6 +65,15 @@ An optional **coach mode** prompts learners when a critical step is overdue.
 
 ## Realistic rendering
 
+* **Human-like pass (v4):**
+  * **Skin.** A cheap subsurface-scattering approximation: light wraps round the face, and a faint red bleed shows at the shadow edge, as it does through real skin. The over-saturated source textures are toned down, and pallor is an ashen grey that reaches the scalp of balding men.
+  * **Sweat.** Diaphoresis is mapped per vertex, so it gathers on the forehead, temples and upper lip, with glossy beads that glint as the head moves.
+  * **Eyes.** A thin glossy cornea over each eyeball adds only reflections, so the eyes catch the ceiling panels and the examination light.
+  * **Behaviour.** Waves of ischaemic pain every 12–35 s: he holds his breath, screws up his eyes, drops his head and presses his fist into his sternum. He also sighs when anxious and swallows when nauseated. No two breaths are the same, and his head is never perfectly still.
+  * **Arrival.** The patient arrives already grey and sweaty, with no fade-in.
+  * **Fixes.** The hand now comes up to the mouth when he takes tablets or a drink. Before, it went out beside his head whenever he was looking at someone.
+* **Staff avatars (v4):** the triage nurse and the cath lab nurse use the same Rocketbox avatars and skin shader, with their clothes re-dyed as scrubs in the shader. Each has a name badge, and the triage nurse holds a clipboard with the triage sheet. They are posed procedurally: standing with weight shifts, gestures while talking, gaze to the learner, the patient or the notes, blinking, lip-sync, and a procedural walk in and out of the bay. Speech uses the browser's text-to-speech, and subtitles appear above the speaker's head.
+* **Realism ceiling:** this is close to the limit for a browser on a Quest headset. Film-like humans (for example MetaHumans in Unreal Engine on a tethered PC) would need a separate native build. The scenario, physiology and scoring here are the part that would carry over.
 * **Patients:** Microsoft Rocketbox avatars (MIT licence) with 2K source textures
   (shipped at 2048 px for faces and 1024 px for bodies), normal maps and roughness derived from specular maps,
   alpha-to-coverage hair and eyelashes, and **38 facial blendshapes** (Oculus visemes, ARKit and FACS action units).
@@ -298,7 +313,8 @@ src/ai/persona.js          who each patient is, their live state, and phrases th
 src/world/monitor.js       live bedside monitor (canvas texture)
 src/world/ecg12.js         12-lead ECG generator
 src/patient/patient.js     avatar loading, seated pose/IK, breathing, gaze, face, devices
-src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat)
+src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat, subsurface, scrubs)
+src/patient/colleague.js   staff at the bedside (triage nurse, cath lab nurse): pose, gaze, lip-sync, walking
 src/patient/cable.js       drooping cables and tubing
 src/sim/scenarios.js       the four scenarios (clinical content, physiology, scoring)
 src/sim/session.js         simulation engine, actions, escalation, debrief scoring
