@@ -18,6 +18,9 @@ export class Session {
     this.t = 0; this.running = true; this.ended = false; this.startedAt = new Date();
     this.lang = getLang();
     this.flags = { abcde: {}, asked: {}, acvpu: null, o2: null, monitor: false, iv: false, colleagueAsked: {}, colleagueQs: 0 };
+    // trolley position ('sit' | 'semi' | 'flat'): set by the instructor at the start, changed by the nurse
+    this.position = ['sit', 'semi', 'flat'].includes(this.opts.startPosition) ? this.opts.startPosition : (sc.startPosition || 'sit');
+    this.positions = [{ t: 0, pos: this.position, by: 'start' }];
     this.log = []; this.actions = []; this.obsRecords = []; this.newsAttempts = []; this.trend = []; this.safety = [];
     this.escalations = []; this.hinted = {}; this.busy = null;
     this.v = this.phys.snapshot();
@@ -54,7 +57,7 @@ export class Session {
   cough(n) { this.hooks.onCough && this.hooks.onCough(n); }
   // a staging cue for the app (people arriving or leaving)
   cue(name) { if (!this.disposed) this.hooks.onCue && this.hooks.onCue(name); }
-  devices() { this.hooks.onDevices && this.hooks.onDevices({ monitor: this.flags.monitor, o2: this.flags.nebUntil > this.t ? 'neb' : this.flags.o2, iv: this.flags.iv, fluids: !!this.flags.fluidsRunning }); }
+  devices() { this.hooks.onDevices && this.hooks.onDevices({ monitor: this.flags.monitor, o2: this.flags.nebUntil > this.t ? 'neb' : this.flags.o2, iv: this.flags.iv, fluids: !!this.flags.fluidsRunning, pads: !!this.flags.pads, undressed: this.flags.undressed != null }); }
 
   // ------------------------------------------------------------- actions
   canDo(id) {
@@ -62,6 +65,10 @@ export class Session {
     if (a.only && !a.only.includes(this.sc.id)) return { ok: false };
     if (this.busy) return { ok: false, why: t('why.busy'), busy: true };
     if (id === 'handover_cath' && this.flags.cathTeam == null) return { ok: false, why: t('why.cathTeam') };
+    if (id.startsWith('pos_') && this.position === id.slice(4)) return { ok: false, why: t('why.already') };
+    // electrodes and pads go on bare skin: in a case with undressing, ask him to undress first
+    if (this.sc.undress && ['monitor', 'ecg12', 'pads'].includes(id) && this.flags.undressed == null) return { ok: false, why: t('why.dressed') };
+    if (id === 'undress' && this.flags.undressed != null) return { ok: false, why: t('why.undressed') };
     if (id === 'handover_cath' && this.flags.departed != null) return { ok: false, why: t('why.departed') };
     if (a.needs === 'iv' && !this.flags.iv) return { ok: false, why: t('why.iv') };
     if (a.needs === 'monitor' && !this.flags.monitor) return { ok: false, why: t('why.monitor') };
@@ -159,6 +166,7 @@ export class Session {
       case 'fluid_balance': this.finding(sc.id === 'sepsis' ? t('s.fbSepsis') : t('s.fb')); break;
       case 'q_feel': case 'q_onset': case 'q_pain': case 'q_history': case 'q_meds': case 'q_allergy': case 'q_reassure': break;
       case 'position': this.finding(sc.id === 'anaphylaxis' ? t('s.posAnaph') : t('s.pos')); break;
+      case 'pos_sit': case 'pos_semi': case 'pos_flat': this.setPosition(id.slice(4), 'nurse'); break;
       case 'o2_nc': case 'o2_nrb': {
         const dev = id === 'o2_nc' ? 'nc' : 'nrb';
         if (this.v.spo2 >= 96 && !f.o2) { f.o2Unneeded = true; if (sc.id === 'stemi') this.warn(t('s.o2Unneeded')); }
@@ -180,7 +188,8 @@ export class Session {
         const msg = sc.fluids ? sc.fluids(this) : (this.phys.addEffect({ param: 'sbp', delta: 4, tau: 300 }), t('s.fluids'));
         this.finding(msg); break;
       }
-      case 'pads': f.pads = this.t; this.finding(t('s.pads')); break;
+      case 'pads': f.pads = this.t; this.devices(); this.finding(t('s.pads')); break;
+      case 'undress': f.undressed = this.t; this.devices(); this.finding(t('s.undress')); if (this.sc.onUndress) this.sc.onUndress(this); break;
       case 'tryptase': this.finding(t('s.tryptase')); break;
       case 'call_doctor': this._escalate('doctor'); break;
       case 'call_nic': this._escalate('nic'); break;
@@ -208,6 +217,15 @@ export class Session {
     const res = this.sc.escalation[kind](this);
     this.escalations.push({ t: this.t, kind, quality: res.quality || 'ok', sbar });
     setTimeout(() => { this.say(res.text, 'staff'); }, 1200);
+  }
+
+  // Move the trolley backrest. The scenario decides what the new position does to him.
+  setPosition(pos, by = 'nurse') {
+    if (this.position === pos) return;
+    this.position = pos; this.positions.push({ t: this.t, pos, by });
+    this.hooks.onPosition && this.hooks.onPosition(pos);
+    const r = this.sc.onPosition ? this.sc.onPosition(this, pos, by) : null;
+    if (by === 'nurse') this.finding(r || t('s.pos_' + pos, { first: this.fname() }));
   }
 
   // The nurse hands the patient over to the receiving (cath lab) team, who may ask for what is missing.

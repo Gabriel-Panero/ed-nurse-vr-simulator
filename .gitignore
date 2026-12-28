@@ -4,3 +4,7 @@ tools/bake/lmbake.exe
 tools/bake/work/
 __pycache__/
 .DS_Store
+
+# undressed-body build (tools/bare-body)
+tools/bare-body/work/
+tools/bare-body/makehuman/

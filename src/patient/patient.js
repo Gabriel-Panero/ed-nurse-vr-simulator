@@ -10,6 +10,7 @@
 // nauseated, breath-to-breath variation and small living head movements.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { buildVolumes, bodyHit, pushOut, prepareVolumes } from './body.js';
 import { createSkinUniforms, makeSkinMaterial, setSkinAttributes } from './skin.js';
 import { materials } from '../world/materials.js';
 import { TROLLEY } from '../world/environment.js';
@@ -18,7 +19,7 @@ import { Cable } from './cable.js';
 export const AVATARS = {
   Female_Adult_02: { prefix: 'f002' },
   Female_Adult_17: { prefix: 'f006' },
-  Male_Adult_03: { prefix: 'm004', scalp: true },   // scalp: balding head, the skin signs reach the top of the head
+  Male_Adult_03: { prefix: 'm004', scalp: true, bare: true },   // scalp: balding head, the skin signs reach the top of the head; bare: has an undressed body
   Male_Adult_13: { prefix: 'm010', noOpacity: true, scalp: true },
   Female_Adult_05: { prefix: 'f005' },
   Female_Adult_13: { prefix: 'f019' },
@@ -30,6 +31,9 @@ const D2R = Math.PI / 180;
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _e = new THREE.Vector3();
 const _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _q4 = new THREE.Quaternion();
+// elbow positions tried around the shoulder-wrist line (steps of 15°) and the arm points tested
+const IK_TRIES = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 8, -8];
+const IK_SAMPLES = [[0, 1, 0.75, 0.035], [0, 1, 1, 0.032], [1, 2, 0.35, 0.03], [1, 2, 0.7, 0.028]];
 const IDQ = new THREE.Quaternion();
 const smooth = (cur, target, rate, dt) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
 const ease = (x) => x * x * (3 - 2 * x);
@@ -48,6 +52,10 @@ export const POSTURES = {
   chest:    { recline: 20, slump: 4, shoulderUp: 0.1, handL: 'lap', handR: 'chest' },
   slumped:  { recline: 30, slump: 10, shoulderUp: 0, handL: 'lap', handR: 'thigh' },
   anxious:  { recline: 10, slump: 0, shoulderUp: 0.4, handL: 'lap', handR: 'neck' },
+  // heart attack journey: relaxed once the pain eases, sick (leaning forward, hand to mouth), faint (sagging back)
+  relaxed:  { recline: 27, slump: 3, shoulderUp: 0, handL: 'lap', handR: 'lap' },
+  nauseous: { recline: 4, slump: 10, shoulderUp: 0.25, handL: 'lap', handR: 'mouth' },
+  faint:    { recline: 34, slump: 12, shoulderUp: 0, handL: 'lap', handR: 'lap' },
 };
 
 export class Patient {
@@ -60,7 +68,7 @@ export class Patient {
     this.texLoader = new THREE.TextureLoader();
     this.palmSign = 1;
     this.cables = [];
-    this.devices = { monitor: false, o2: null, iv: false, fluids: false };
+    this.devices = { monitor: false, o2: null, iv: false, fluids: false, pads: false };
     this.reset();
   }
 
@@ -74,11 +82,19 @@ export class Patient {
     // "alive" layer: pain waves, sighs, swallows, breath-to-breath variation
     this.life = { wave: 0, waveT: -1, waveDur: 5, waveNext: 6, sighT: -1, sighNext: 14, swallowT: -1, swallowNext: 9, breathAmp: 1, breathAmpT: 1, cycle: 0 };
     this.pose = { ...POSTURES.upright };
+    // backrest angle from horizontal (deg): the torso lies back against it (sitting up, semi, flat)
+    this.bedAngle = TROLLEY.backAngleDeg;
     this.handTargets = { L: null, R: null };
     // reactions, idle behaviour and tools in use
     this.over = { hand: { L: null, R: null }, expr: [], tools: {}, look: null, deep: 0, nod: 0 };
-    this.idle = { shiftT: 4, lean: 0, leanT: 0, roll: 0, rollT: 0 };
+    this.idle = { shiftT: 4, lean: 0, leanT: 0, roll: 0, rollT: 0, fast: 0 };
     this.audioLevel = 0; this.analyser = null;
+    // set by the behaviour AI (mind.js): where to look, resting hands, knees, eyelids, mood
+    this.mindLook = null; this.restMode = { L: 'side', R: 'belly' };
+    this.knee = { L: 0, R: 0 }; this.kneeUpT = { L: 0, R: 0 };
+    this.lids = 0; this.lidsT = 0;
+    this.mood = { fear: 0, worry: 0, relief: 0 };
+    this.over.shake = 0;
   }
 
   // ------------------------------------------------------------------ loading
@@ -152,6 +168,13 @@ export class Patient {
     this.seat = new THREE.Vector3(0, TROLLEY.seatTop + 0.085, TROLLEY.hingeZ + 0.115);
     avatar.position.copy(this.seat).sub(pelvisBind);
     avatar.updateMatrixWorld(true);
+    // torso and thigh volumes, so the arms can be kept outside the body (bind pose)
+    this.collarLocal = this.b.Spine2.worldToLocal(this.lm.collar.clone());
+    this.vol = this.volDressed = buildVolumes(this);
+    // the undressed body (MakeHuman base mesh, CC0, fitted to this skeleton): shown when the nurse
+    // asks him to undress; a sheet covers him from the waist down
+    this.undressed = false;
+    if (cfg.bare) { try { await this._loadBare(`${base}${id}/bare/`); } catch (e) { console.warn('[patient] undressed body not loaded', e); this.bare = null; } }
 
     // morph dictionaries
     this.morphMeshes = this.meshes.filter((m) => m.morphTargetDictionary && m.morphTargetInfluences && m.morphTargetInfluences.length);
@@ -162,6 +185,8 @@ export class Patient {
 
   unload() {
     if (!this.avatar) return;
+    if (this.sheet) { this.scene.remove(this.sheet); this.sheet.geometry.dispose(); this.sheet = null; }
+    this.bare = null;
     this.frame.remove(this.avatar);
     this.avatar.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); } });
     this.cables.forEach((c) => c.dispose()); this.cables = [];
@@ -393,6 +418,167 @@ export class Patient {
     this.stethTube.visible = false; this.stethTube.frustumCulled = false; this.scene.add(this.stethTube);
   }
 
+  // ------------------------------------------------------------------ undressed body, sheet, electrodes, pads
+  async _loadBare(dir) {
+    const body = this.meshes.find((m) => m.userData.role === 'body');
+    const [meta, bin, map, nrm, rough] = await Promise.all([
+      fetch(dir + 'bare.json').then((r) => r.json()), fetch(dir + 'bare.bin').then((r) => r.arrayBuffer()),
+      this.texLoader.loadAsync(dir + 'bare_color.jpg'), this.texLoader.loadAsync(dir + 'bare_normal.jpg'), this.texLoader.loadAsync(dir + 'bare_rough.jpg'),
+    ]);
+    map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; nrm.colorSpace = THREE.NoColorSpace; rough.colorSpace = THREE.NoColorSpace;
+    const TYPES = { float32: Float32Array, uint16: Uint16Array, uint32: Uint32Array };
+    const arr = (k) => { const a = meta.attributes[k]; return new TYPES[a.type](bin, a.offset, a.count); };
+    const g = new THREE.BufferGeometry();
+    for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2], ['skinIndex', 4], ['skinWeight', 4], ['skinRegion', 1], ['sweatRegion', 1]]) g.setAttribute(k, new THREE.BufferAttribute(arr(k), n));
+    g.setIndex(new THREE.BufferAttribute(arr('index'), 1));
+    const m = new THREE.SkinnedMesh(g, makeSkinMaterial({ map, normalMap: nrm, roughnessMap: rough, physical: false, uniforms: this.skinU }));
+    m.name = 'bare'; m.userData.role = 'bare'; m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+    body.parent.add(m); m.position.copy(body.position); m.quaternion.copy(body.quaternion); m.scale.copy(body.scale);
+    m.updateMatrixWorld(true);
+    m.bind(body.skeleton, body.bindMatrix);
+    m.updateMatrixWorld(true);
+    m.visible = false;
+    this.bare = m;
+    this.volBare = buildVolumes(this, m);
+    this._buildChestKit(m);
+    this._buildSheet();
+    // sample points on the legs and feet (bone space), so the sheet drapes over the real knees and toes
+    {
+      const P = g.attributes.position, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight, sk = m.skeleton, v = new THREE.Vector3();
+      this.footPts = [];
+      for (let i = 0; i < P.count; i += 2) {
+        let bi = SI.getComponent(i, 0), bw = SW.getComponent(i, 0);
+        for (let k = 1; k < 4; k++) if (SW.getComponent(i, k) > bw) { bw = SW.getComponent(i, k); bi = SI.getComponent(i, k); }
+        const bone = sk.bones[bi]; if (!/_(Thigh|Calf|Foot|Toe0)$/.test(bone.name)) continue;
+        m.getVertexPosition(i, v); m.localToWorld(v);
+        this.footPts.push({ bone, local: bone.worldToLocal(v.clone()) });
+      }
+      const step = Math.max(1, Math.ceil(this.footPts.length / 220));
+      this.footPts = this.footPts.filter((_, i) => i % step === 0);
+    }
+  }
+
+  // Dressed (his own clothes) or undressed to his underwear, with a sheet from the waist down.
+  setUndressed(on) {
+    if (!this.bare) { this.undressed = false; return; }
+    this.undressed = !!on;
+    const body = this.meshes.find((m) => m.userData.role === 'body');
+    body.visible = !on; this.bare.visible = !!on; this.sheet.visible = !!on;
+    this.vol = on ? this.volBare : this.volDressed;
+    if (this.dev && this.dev.cuff) this.dev.cuff.scale.setScalar(on ? 0.86 : 1);
+    if (on) this._sheetUpdate();
+    this._chestKit();
+  }
+
+  // Electrodes (3-lead monitoring) and defibrillator pads, placed on the bare chest at bind pose.
+  _buildChestKit(mesh) {
+    const P = mesh.geometry.attributes.position, Nn = mesh.geometry.attributes.normal, n = P.count;
+    const v = new THREE.Vector3(), nm = new THREE.Vector3();
+    const nearest = (x, z) => {     // front-facing vertex closest to (x, z) in the avatar's mesh space (cm, Z up, -Y forward)
+      let best = -1, bd = 1e9;
+      for (let i = 0; i < n; i++) { if (Nn.getY(i) > -0.45) continue; const d = (P.getX(i) - x) ** 2 + (P.getZ(i) - z) ** 2; if (d < bd) { bd = d; best = i; } }
+      return best;
+    };
+    const SI = mesh.geometry.attributes.skinIndex, SW = mesh.geometry.attributes.skinWeight, sk = mesh.skeleton;
+    const skinNormal = (i) => {           // the vertex normal carried by its bones (the mesh itself is in bone space)
+      const out = new THREE.Vector3(), m = new THREE.Matrix4(), n3 = new THREE.Vector3();
+      for (let k = 0; k < 4; k++) {
+        const w = SW.getComponent(i, k); if (w <= 0) continue;
+        const bi = SI.getComponent(i, k);
+        m.multiplyMatrices(sk.bones[bi].matrixWorld, sk.boneInverses[bi]);
+        n3.set(Nn.getX(i), Nn.getY(i), Nn.getZ(i)).transformDirection(m); out.addScaledVector(n3, w);
+      }
+      return out.normalize();
+    };
+    const place = (i, obj, bone, lift = 0.002) => {
+      mesh.getVertexPosition(i, v); mesh.localToWorld(v);
+      nm.copy(skinNormal(i));
+      obj.position.copy(v).addScaledVector(nm, lift); obj.quaternion.setFromUnitVectors(Y, nm);
+      this.frame.add(obj); this.avatar.updateMatrixWorld(true); this.b[bone].attach(obj); obj.visible = false;
+      return obj;
+    };
+    const foam = new THREE.MeshStandardMaterial({ color: '#f3f1ea', roughness: 0.85 }), stud = new THREE.MeshStandardMaterial({ color: '#c9ced4', roughness: 0.3, metalness: 0.8 });
+    const electrode = (col) => {
+      const e = new THREE.Group();
+      e.add(new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.0015, 20), foam));
+      const s2 = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.005, 10), stud); s2.position.y = 0.002; e.add(s2);
+      const clip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.006, 0.018), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 })); clip.position.set(0, 0.006, 0.004); e.add(clip);
+      e.userData.out = new THREE.Object3D(); e.userData.out.position.set(0, 0.006, 0.014); e.add(e.userData.out);
+      return e;
+    };
+    // IEC colours: RA red, LA yellow, LL green, RL black, V white
+    this.electrodes = [
+      place(nearest(-13, 141), electrode('#d0312d'), 'Spine2'), place(nearest(13, 141), electrode('#e8c21a'), 'Spine2'),
+      place(nearest(13, 106), electrode('#2f9e44'), 'Spine1'), place(nearest(-13, 106), electrode('#222222'), 'Spine1'),
+      place(nearest(5, 124), electrode('#f5f5f5'), 'Spine2'),
+    ];
+    this.ecgJunction = place(nearest(11, 112), new THREE.Object3D(), 'Spine1', 0.01);
+    const padGeo = new THREE.BoxGeometry(0.1, 0.002, 0.13), padMat = new THREE.MeshStandardMaterial({ color: '#f7f7f4', roughness: 0.8 }), edge = new THREE.MeshStandardMaterial({ color: '#9aa3ad', roughness: 0.7 });
+    const pad = () => { const g2 = new THREE.Group(); const back = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.0015, 0.138), edge); g2.add(back); const top = new THREE.Mesh(padGeo, padMat); top.position.y = 0.001; g2.add(top); g2.userData.out = new THREE.Object3D(); g2.userData.out.position.set(0, 0.004, 0.06); g2.add(g2.userData.out); return g2; };
+    this.pads = [place(nearest(-8, 133), pad(), 'Spine2', 0.003), place(nearest(13, 119), pad(), 'Spine1', 0.002)];
+    this.pads[1].rotateY(0.5); this.pads[1].scale.set(0.85, 1, 0.85);
+  }
+  _chestKit() {
+    const on = this.undressed;
+    (this.electrodes || []).forEach((e) => { e.visible = on && !!this.devices.monitor; });
+    (this.pads || []).forEach((p) => { p.visible = on && !!this.devices.pads; });
+  }
+
+  // A hospital sheet over him from the waist down, draped over his legs (follows a raised knee).
+  _buildSheet() {
+    const NX = 30, NZ = 38, g = new THREE.BufferGeometry();
+    const pos = new Float32Array(NX * NZ * 3), uv = new Float32Array(NX * NZ * 2), idx = [];
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const k = j * NX + i; uv[k * 2] = i / (NX - 1) * 2; uv[k * 2 + 1] = j / (NZ - 1) * 3;
+      if (i < NX - 1 && j < NZ - 1) idx.push(k, k + NX, k + 1, k + 1, k + NX, k + NX + 1);
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+    x.fillStyle = '#eef2f5'; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2600; i++) { x.fillStyle = `rgba(${150 + Math.random() * 60},${165 + Math.random() * 50},${180 + Math.random() * 40},${0.05 + Math.random() * 0.06})`; x.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1); }
+    x.fillStyle = 'rgba(70,120,170,0.35)'; x.fillRect(0, 6, 256, 3);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 4;
+    this.sheet = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, side: THREE.DoubleSide }));
+    this.sheet.castShadow = true; this.sheet.receiveShadow = true; this.sheet.frustumCulled = false; this.sheet.visible = false;
+    this.sheet.userData.grid = [NX, NZ];
+    this.scene.add(this.sheet);
+  }
+  _sheetUpdate() {
+    const S = this.sheet, [NX, NZ] = S.userData.grid, pos = S.geometry.attributes.position, b = this.b;
+    const W = (n) => b[n].getWorldPosition(new THREE.Vector3());
+    const pel = W('Pelvis');
+    const segs = [[pel.clone().add(_a.set(-0.12, 0, 0)), pel.clone().add(_b.set(0.12, 0, 0)), 0.125, 0.125]];
+    for (const sd of ['L', 'R']) {
+      const foot = W(`${sd}_Foot`), toe = W(`${sd}_Toe0`), tip = toe.clone().addScaledVector(toe.clone().sub(foot).normalize(), 0.07);
+      segs.push([W(`${sd}_Thigh`), W(`${sd}_Calf`), 0.092, 0.07], [W(`${sd}_Calf`), foot, 0.068, 0.056], [foot, tip, 0.062, 0.045]);
+    }
+    const feet = (this.footPts || []).map((f) => f.bone.localToWorld(f.local.clone()));
+    const MAT = TROLLEY.seatTop + 0.06, half = TROLLEY.width / 2;
+    const z0 = pel.z + 0.06, z1 = TROLLEY.footZ + 0.1;
+    const q = new THREE.Vector3(), ab = new THREE.Vector3(), ap = new THREE.Vector3();
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+      const x = -0.44 + 0.88 * i / (NX - 1), z = z0 + (z1 - z0) * j / (NZ - 1);
+      let h = MAT + 0.006;
+      for (const [A, B2, r0, r1] of segs) {
+        ab.set(B2.x - A.x, 0, B2.z - A.z); ap.set(x - A.x, 0, z - A.z);
+        const L2 = ab.lengthSq(), t = L2 > 1e-8 ? THREE.MathUtils.clamp(ap.dot(ab) / L2, 0, 1) : 0;
+        q.copy(A).lerp(B2, t); const r = r0 + (r1 - r0) * t;
+        const dd = Math.hypot(x - q.x, z - q.z);
+        const top = dd < r ? q.y + Math.sqrt(r * r - dd * dd) : q.y + r - (dd - r) * 1.15;   // cloth slopes off a leg
+        h = Math.max(h, top + 0.012);
+      }
+      for (const f of feet) {            // toes and heels push the sheet up like small domes
+        const dd = Math.hypot(x - f.x, z - f.z);
+        if (dd < 0.09) h = Math.max(h, f.y + 0.03 - dd * dd * 4);
+      }
+      const ax = Math.abs(x);
+      if (ax > half) h = Math.max(MAT - 0.3, Math.min(h, MAT + 0.02) - (ax - half) * 2.6);   // hangs over the trolley edges
+      if (j === 0) h += 0.008;                                                               // turned-down hem
+      pos.setXYZ(j * NX + i, x, h, z);
+    }
+    pos.needsUpdate = true; S.geometry.computeVertexNormals();
+  }
+
   // ------------------------------------------------------------------ reactions to care
   react(id, dur = 4) {
     const now = this.t, O = this.over;
@@ -413,6 +599,7 @@ export class Patient {
       case 'nibp': O.look = { what: 'cuff', until: now + 3 }; break;
       case 'introduce': case 'q_reassure': O.nod = now + 1.6; expr('AK_44_MouthSmileLeft', 0.25, 2); expr('AK_45_MouthSmileRight', 0.25, 2); break;
       case 'position': this.idle.lean = -3; break;
+      case 'undress': hand('R', 'unbutton', dur); hand('L', 'unbutton', dur); O.look = { what: 'ahead', until: now + Math.min(dur, 6) }; break;
       default: break;
     }
   }
@@ -430,11 +617,19 @@ export class Patient {
     this.cables.forEach((c) => c.dispose()); this.cables = [];
     const M = materials();
     const mon = env.monitor.cableAnchor, o2 = env.flowmeter.outletWorld;
+    const bareChest = this.undressed && this.ecgJunction;
     if (this.devices.monitor) {
       this.cables.push(new Cable(this.scene, dev.probeOut, mon, { radius: 0.0025, mat: M.cableGrey, sag: 0.35, via: [[0.42, 0.78, -0.1]] }));
       this.cables.push(new Cable(this.scene, dev.cuffOut, mon, { radius: 0.004, mat: M.cableGrey, sag: 0.2, via: [[-0.2, 1.2, -0.75], [0.3, 1.25, -1.1]] }));
-      this.cables.push(new Cable(this.scene, dev.ecgOut, mon, { radius: 0.003, mat: M.cable, sag: 0.25, via: [[0.25, 1.05, -0.45]] }));
+      this.cables.push(new Cable(this.scene, bareChest ? this.ecgJunction : dev.ecgOut, mon, { radius: 0.003, mat: M.cable, sag: 0.25, via: [[0.25, 1.05, -0.45]] }));
+      // bare chest: each electrode's lead runs to the junction on his left side
+      if (bareChest) for (const e of this.electrodes) this.cables.push(new Cable(this.scene, e.userData.out, this.ecgJunction, { radius: 0.0012, mat: M.cable, sag: 0.03 }));
     }
+    if (bareChest && this.devices.pads && env.kit && env.kit.ecg) {
+      const defib = env.kit.ecg.defib.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.08, 0));
+      for (const p of this.pads) this.cables.push(new Cable(this.scene, p.userData.out, defib, { radius: 0.0028, mat: M.cableGrey, sag: 0.3 }));
+    }
+    this._chestKit();
     const o2src = { nrb: dev.nrbOut, nc: dev.ncOut, neb: dev.nebOut }[this.devices.o2];
     if (o2src) this.cables.push(new Cable(this.scene, o2src, o2, { radius: 0.0035, mat: M.tubeGreen, sag: 0.3, via: [[-0.32, 0.92, -0.35], [-0.5, 0.95, -1.1]] }));
     if (this.devices.iv && this.devices.fluids) {
@@ -446,6 +641,7 @@ export class Patient {
 
   // ------------------------------------------------------------------ behaviour API
   setSigns(s) { Object.assign(this.signs, s); }
+  setBed(angleDeg) { this.bedAngle = angleDeg; }
   // Jump the skin straight to the current signs (a patient who arrives grey and sweaty
   // should not fade in over the first seconds).
   snapSkin() {
@@ -482,6 +678,21 @@ export class Patient {
   }
   stopSpeaking() { this.speech = null; }
   doCough(n = 2) { this.coughQueue = n; }
+  // ---- controls used by the behaviour AI (mind.js)
+  gesture(side, mode, seconds, src = 'proc') { this.over.hand[side] = { mode, until: this.t + seconds, from: this.t, src }; }
+  // busy = held by a procedure (cannula, glucose...); the behaviour AI may replace its own gestures
+  handBusy(side) { const o = this.over.hand[side]; return !!(o && o.until > this.t && o.src !== 'mind'); }
+  setRest(side, mode) { this.restMode[side] = mode; }
+  setKnee(side, k) { this.kneeUpT[side] = k; }
+  setGaze(spec, seconds = 0.5) { this.mindLook = spec ? { ...spec, until: this.t + seconds } : null; }
+  get lookBusy() { return !!(this.over.look && this.over.look.until > this.t); }
+  setLids(k) { this.lidsT = k; }
+  setMood(m) { Object.assign(this.mood, m); }
+  nod(seconds = 1.4) { this.over.nod = this.t + seconds; }
+  shake(seconds = 1.2) { this.over.shake = this.t + seconds; }
+  expression(key, weight, seconds) { this.over.expr.push({ k: key, w: weight, until: this.t + seconds, from: this.t }); }
+  shift() { const I = this.idle; I.fast = 1.4; I.leanT = (Math.random() - 0.5) * 9; I.rollT = (Math.random() - 0.5) * 8; I.shiftT = 8 + Math.random() * 10; }
+  get speakingNow() { return !!this.speech || this.audioUntil > this.t; }
   get isSpeaking() { return !!this.speech; }
   headWorldPosition(v = new THREE.Vector3()) { return this.b ? this.b.Head.getWorldPosition(v).add(_a.set(0, 0.12, 0)) : v.set(0, 1.5, -0.4); }
 
@@ -582,7 +793,12 @@ export class Patient {
     this.cough -= dt;
 
     // ---- torso: pelvis tilt + spine curve
-    const recl = (P.recline - coughV * 14 - lf.wave * 8) * D2R;
+    // the torso rests on the backrest; leaning forward off it (pain, nausea) is only possible when sitting up
+    // (lying flat, the head and shoulders are propped on the pillow, so the torso stays a little raised)
+    const sitK = THREE.MathUtils.clamp((this.bedAngle - 12) / 52, 0, 1);
+    const onBack = 90 - this.bedAngle - 2 - (1 - sitK) * 9;   // torso angle when resting on the backrest
+    const lean = Math.min(1, (P.recline - 24)) * (0.3 + 0.7 * sitK);
+    const recl = THREE.MathUtils.clamp(onBack + lean - (coughV * 14 + lf.wave * 8) * (0.35 + 0.65 * sitK), -12, onBack + 1) * D2R;
     const torsoDir = _e.set(0, Math.cos(recl), -Math.sin(recl));
     this._aim(b.Pelvis, b.Spine, torsoDir);
     const sl = P.slump * D2R;
@@ -603,10 +819,13 @@ export class Patient {
     }
 
     // ---- legs: extended on the trolley, knees softly flexed, feet relaxed
+    // (the behaviour AI can draw one knee up, foot flat on the mattress, when lying back)
     for (const [side, sx] of [['L', 1], ['R', -1]]) {
-      this._aim(b[`${side}_Thigh`], b[`${side}_Calf`], _e.set(sx * 0.07, -0.02, 1));
-      this._aim(b[`${side}_Calf`], b[`${side}_Foot`], _e.set(sx * 0.03, -0.1, 1));
-      this._aim(b[`${side}_Foot`], b[`${side}_Toe0`], _e.set(sx * 0.25, 0.85, 0.45));
+      const k = this.knee[side] = smooth(this.knee[side], this.bedAngle < 52 ? this.kneeUpT[side] : 0, 1.1, dt);
+      const L3 = (x0, y0, z0, x1, y1, z1) => _e.set(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, z0 + (z1 - z0) * k);
+      this._aim(b[`${side}_Thigh`], b[`${side}_Calf`], L3(sx * 0.07, -0.02, 1, sx * 0.07, 0.64, 0.77));
+      this._aim(b[`${side}_Calf`], b[`${side}_Foot`], L3(sx * 0.03, -0.1, 1, sx * 0.02, -0.55, 0.83));
+      this._aim(b[`${side}_Foot`], b[`${side}_Toe0`], L3(sx * 0.25, 0.85, 0.45, sx * 0.12, 0.05, 1));
     }
 
     // ---- head and eyes follow the nurse (before the arms, so hand-to-mouth targets use the final head pose)
@@ -615,38 +834,39 @@ export class Patient {
     // ---- idle weight shifts (small torso lean/roll changes every few seconds)
     const I = this.idle; I.shiftT -= dt;
     if (I.shiftT <= 0) { I.shiftT = 6 + Math.random() * 12; I.leanT = (Math.random() - 0.5) * 5; I.rollT = (Math.random() - 0.5) * 4; }
-    I.lean = smooth(I.lean, I.leanT, 0.8, dt); I.roll = smooth(I.roll, I.rollT, 0.8, dt);
+    I.fast = Math.max(0, I.fast - dt);
+    I.lean = smooth(I.lean, I.leanT, I.fast > 0 ? 2.5 : 0.8, dt); I.roll = smooth(I.roll, I.rollT, I.fast > 0 ? 2.5 : 0.8, dt);
     this._rotAxis(b.Spine1, X, I.lean * 0.5 * D2R); this._rotAxis(b.Spine1, Z, I.roll * 0.5 * D2R);
     // nod (acknowledging the nurse) and deep breaths for auscultation
     if (this.over.nod > this.t) this._rotAxis(b.Neck, X, Math.sin((this.over.nod - this.t) * 7) * 5 * D2R);
+    if (this.over.shake > this.t) { const nq = b.Neck.getWorldQuaternion(_q1.clone()); this._rotAxis(b.Neck, this.upLocal.Neck.clone().applyQuaternion(nq), Math.sin((this.over.shake - this.t) * 10) * 7 * D2R); }
 
-    // ---- arms via IK to clinically meaningful hand positions
+    // ---- arms: hand placements come from the posture, the bed, procedures and the behaviour AI.
+    //      The elbow and forearm are kept outside the torso, thighs and mattress (body.js).
+    prepareVolumes(this.vol);
+    this._frame = this._bases();
     for (const [side, sx] of [['L', 1], ['R', -1]]) {
       const ov = this.over.hand[side];
       if (ov && ov.until < this.t) this.over.hand[side] = null;
-      const mode0 = side === 'L' ? P.handL : P.handR;
-      const mode = this.over.hand[side] && this.over.hand[side].mode !== 'flinch' ? this.over.hand[side].mode : mode0;
-      const tgt = this._handTarget(side, sx, mode);
+      const mode = this._handMode(side, side === 'L' ? P.handL : P.handR);
+      const H = this._handSpec(side, sx, mode);
+      const tgt = H.target;
       if (this.over.hand[side] && this.over.hand[side].mode === 'flinch') tgt.y += Math.sin(Math.min(1, (this.t - this.over.hand[side].from) / 0.5) * Math.PI) * 0.06;
-      const fid = this.t * 0.35 + (side === 'L' ? 0 : 7);
-      tgt.x += Math.sin(fid) * 0.008; tgt.z += Math.sin(fid * 1.3 + 1) * 0.01;
+      if (H.rest) { const fid = this.t * 0.35 + (side === 'L' ? 0 : 7); tgt.x += Math.sin(fid) * 0.006; tgt.z += Math.sin(fid * 1.3 + 1) * 0.008; }
+      // if the arm still cannot clear the body (nearly straight, hanging against the side),
+      // the resting hand drifts a little outwards until it can
+      const ao = this.armOut || (this.armOut = { L: 0, R: 0 });
+      const lastCost = this.ikCost ? this.ikCost[side] || 0 : 0;
+      ao[side] = THREE.MathUtils.clamp(ao[side] + (H.rest && lastCost > 0.25 ? 0.12 : -0.04) * dt, 0, 0.09);
+      if (H.rest && ao[side] > 0) tgt.addScaledVector(this._frame.latC, sx * ao[side]);
       const tremor = this.signs.tremor || 0;
       if (tremor > 0) { tgt.x += Math.sin(this.t * 53 + sx) * 0.002 * tremor; tgt.y += Math.sin(this.t * 61) * 0.002 * tremor; }
       const prev = this.handTargets[side];
-      this.handTargets[side] = prev ? prev.lerp(tgt, 1 - Math.exp(-3 * dt)) : tgt.clone();
-      const sh = b[`${side}_UpperArm`].getWorldPosition(new THREE.Vector3());
-      const up2face = mode === 'mouth' || mode === 'face';
-      const pole = sh.clone().add(up2face ? _a.set(sx * 0.35, -0.6, 0.15) : _a.set(sx * 0.45, -0.35, -0.3));
-      this._ik(b[`${side}_UpperArm`], b[`${side}_Forearm`], b[`${side}_Hand`], this.handTargets[side], pole);
-      // wrist: fingers point forward and down onto the thigh/knee
-      // hand to mouth: fingers (holding the cup) point up to the lips
-      const toMouth = mode === 'mouth' ? b.Head.localToWorld(this.headLocal.mouth.clone()).sub(b[`${side}_Hand`].getWorldPosition(new THREE.Vector3())).normalize().add(_d.set(0, 0.6, 0)).normalize() : null;
-      const hd = toMouth ? _e.copy(toMouth) : mode === 'face' ? _e.set(-sx * 0.6, 0.6, 0.45) : mode === 'forward' ? _e.set(-sx * 0.1, -0.15, 1) : mode === 'chest' ? _e.set(-sx * 0.9, 0.3, -0.1) : mode === 'neck' ? _e.set(-sx * 0.75, 0.55, -0.1) : mode === 'knee' ? _e.set(-sx * 0.15, -0.85, 0.5) : _e.set(-sx * 0.25, -0.55, 0.8);
-      this._aim(b[`${side}_Hand`], b[`${side}_Finger2`], hd);
-      const cq = b.Spine2.getWorldQuaternion(new THREE.Quaternion());
-      const palmWant = (mode === 'chest' || mode === 'neck' || mode === 'face') ? this.fwdLocal.Spine2.clone().applyQuaternion(cq).negate() : mode === 'mouth' ? new THREE.Vector3(-sx, 0.1, 0.2).normalize() : new THREE.Vector3(sx * 0.25, -1, 0).normalize();
-      this._palm(side, palmWant);
-      this._curlFingers(side, mode === 'chest' ? 1.25 + 0.2 * (this.lf ? this.lf.wave : 0) : mode === 'mouth' ? 1.15 : mode === 'neck' ? 0.6 : mode === 'forward' ? 0.3 : 0.55);
+      this.handTargets[side] = prev ? prev.lerp(tgt, 1 - Math.exp(-(H.rest ? 3 : 4.5) * dt)) : tgt.clone();
+      this._armIK(side, sx, this.handTargets[side], H.pole);
+      this._aim(b[`${side}_Hand`], b[`${side}_Finger2`], H.fingers);
+      this._palm(side, H.palm);
+      this._curlFingers(side, H.curl);
     }
 
 
@@ -664,36 +884,186 @@ export class Patient {
     U.uMottle.value = smooth(U.uMottle.value, s.mottle, 0.4, dt);
 
     // ---- devices
+    if (this.sheet && this.sheet.visible) { this._sheetT = (this._sheetT || 0) - dt; if (this._sheetT <= 0) { this._sheetT = this.low ? 0.25 : 0.12; this._sheetUpdate(); } }
     this._updateMist(dt);
     this._cableTimer = (this._cableTimer || 0) - dt;
     if (this._cableTimer <= 0) { this.cables.forEach((c) => c.update()); this._cableTimer = this.low ? 0.5 : 0.2; }
   }
 
-  _handTarget(side, sx, mode) {
+  // Body and head axes for this frame (chest: forward, up, towards the patient's left; head likewise).
+  _bases() {
     const b = this.b;
-    const thigh = b[`${side}_Thigh`].getWorldPosition(new THREE.Vector3());
-    const knee = b[`${side}_Calf`].getWorldPosition(new THREE.Vector3());
-    const chest = b.Spine2.getWorldPosition(new THREE.Vector3());
-    const chestFwd = this.fwdLocal.Spine2.clone().applyQuaternion(b.Spine2.getWorldQuaternion(new THREE.Quaternion()));
-    const chestUp = this.upLocal.Spine2.clone().applyQuaternion(b.Spine2.getWorldQuaternion(new THREE.Quaternion()));
-    const mouth = this.b.Head.localToWorld(this.headLocal.mouth.clone());
-    const headFwd = this.fwdLocal.Head.clone().applyQuaternion(b.Head.getWorldQuaternion(new THREE.Quaternion()));
+    const cq = b.Spine2.getWorldQuaternion(new THREE.Quaternion()), hq = b.Head.getWorldQuaternion(new THREE.Quaternion());
+    const fwdC = this.fwdLocal.Spine2.clone().applyQuaternion(cq), upC = this.upLocal.Spine2.clone().applyQuaternion(cq);
+    const latC = new THREE.Vector3().crossVectors(upC, fwdC).normalize();
+    const headFwd = this.fwdLocal.Head.clone().applyQuaternion(hq), headUp = this.upLocal.Head.clone().applyQuaternion(hq);
+    const headRight = new THREE.Vector3().crossVectors(headUp, headFwd).normalize();
+    return { fwdC, upC, latC, headFwd, headUp, headRight };
+  }
+
+  // Which placement a hand uses now: a procedure or gesture first, then the posture's choice,
+  // with "lap" turned into the resting place that suits the bed (lap, belly, beside the hip).
+  _handMode(side, mode0) {
+    const ov = this.over.hand[side];
+    if (ov && ov.mode !== 'flinch') return ov.mode;
+    if (mode0 === 'chest') return (this.lf && this.lf.wave > 0.12) || this.signs.pain > 0.8 ? 'chest' : 'chestPalm';
+    if (mode0 === 'lap' || mode0 === 'thigh') return this._restFor(side);
+    return mode0;
+  }
+
+  // Where the wrist goes, where the fingers point, which way the palm faces, finger curl and
+  // an elbow hint, for each hand placement.
+  _handSpec(side, sx, mode) {
+    const b = this.b, F = this._frame, { fwdC, upC, latC, headFwd, headUp, headRight } = F;
+    const V = () => new THREE.Vector3();
+    const thigh = b[`${side}_Thigh`].getWorldPosition(V()), knee = b[`${side}_Calf`].getWorldPosition(V());
+    const pelvis = b.Pelvis.getWorldPosition(V()), chest = b.Spine2.getWorldPosition(V()), spine = b.Spine.getWorldPosition(V());
+    const MAT = TROLLEY.seatTop + 0.055, w = this.lf ? this.lf.wave : 0, t = this.t;
+    const thighSeg = side === 'L' ? 'thighL' : 'thighR';
+    const torso = (lat, up, fwd) => V().addScaledVector(latC, lat).addScaledVector(upC, up).addScaledVector(fwdC, fwd);
+    const head = (right, up, fwd) => V().addScaledVector(headRight, right).addScaledVector(headUp, up).addScaledVector(headFwd, fwd);
+    // elbow hint: out to the side and down towards the mattress / the feet
+    const pole = b[`${side}_UpperArm`].getWorldPosition(V()).add(torso(sx * 0.5, -0.25, -0.15)).add(V().set(0, -0.3, 0));
+    const poleFace = b[`${side}_UpperArm`].getWorldPosition(V()).add(torso(sx * 0.35, -0.55, 0.15));
+    const R = (target, fingers, palm, curl, extra = {}) => ({ target, fingers, palm, curl, pole, rest: false, ...extra });
     switch (mode) {
-      // hand to mouth / face: come up in front of the chin from the body's front (not along the gaze,
-      // which sent the hand out to the side whenever he was looking at someone)
-      case 'mouth': { void headFwd; const m = mouth.addScaledVector(chestFwd, 0.08).addScaledVector(chestUp, -0.09); return m.add(_a.set(sx * 0.025, 0, 0)); }
-      case 'face': return mouth.addScaledVector(chestFwd, 0.08).add(_a.set(sx * 0.04, 0.0, 0));
-      case 'forward': return chest.addScaledVector(chestFwd, 0.38).addScaledVector(chestUp, -0.18).add(_a.set(sx * 0.12, 0, 0));
-      case 'knee': return knee.add(_a.set(-sx * 0.01, 0.085, -0.02));
-      case 'chest': { const w = this.lf ? this.lf.wave : 0; return chest.addScaledVector(chestFwd, 0.16 - 0.018 * w).addScaledVector(chestUp, 0.05).add(_a.set(sx * 0.02 + Math.sin(this.t * 31) * 0.002 * w, 0, 0)); }
-      case 'neck': {
-        const n = b.Neck.getWorldPosition(new THREE.Vector3());
-        const scratch = Math.sin(this.t * 2.2) * 0.012;
-        return n.addScaledVector(chestFwd, 0.09).addScaledVector(chestUp, -0.06 + scratch).add(_a.set(sx * 0.02, 0, 0));
+      case 'lap': {
+        // the reclined torso is long: the hand reaches the top of the thigh, a little to the outside
+        const p = pushOut(this.vol, thigh.clone().lerp(knee, 0.16).addScaledVector(latC, sx * 0.09).add(V().set(0, 0.05, 0)), 0.045, [thighSeg, 'pelvis']);
+        return R(p, knee.clone().sub(thigh).normalize().add(V().set(-sx * 0.15, -0.32, 0)), V().set(sx * 0.2, -1, 0), 0.45, { rest: true });
       }
-      case 'thigh': return thigh.lerp(knee, 0.35).add(_a.set(sx * 0.07, 0.07, 0));
-      default: return thigh.lerp(knee, 0.5).add(_a.set(-sx * 0.035, 0.1, 0));
+      case 'belly': {
+        const navel = b.Spine1.getWorldPosition(V()).lerp(spine, 0.35);
+        const p = pushOut(this.vol, navel.addScaledVector(fwdC, 0.05).addScaledVector(latC, sx * 0.07), 0.035, ['abdomen', 'pelvis', 'chest']);
+        return R(p, torso(-sx * 0.85, -0.3, -0.1), fwdC.clone().negate(), 0.3, { rest: true });
+      }
+      case 'side': {
+        const p = pushOut(this.vol, V().set(pelvis.x + sx * 0.25, MAT + 0.035, pelvis.z + 0.03), 0.04, [thighSeg, 'pelvis']);
+        return R(p, V().set(sx * 0.08, -0.3, 1), V().set(sx * 0.15, -1, 0), 0.4, { rest: true });
+      }
+      case 'sheet': {
+        const p = pushOut(this.vol, V().set(pelvis.x + sx * 0.23, MAT + 0.045, pelvis.z + 0.2), 0.04, [thighSeg, 'pelvis']);
+        return R(p, V().set(sx * 0.1, -0.55, 1), V().set(0, -1, 0), 1.2, { rest: true });
+      }
+      case 'rail': {
+        if (sx < 0) return this._handSpec(side, sx, 'sheet');
+        const p = V().set(TROLLEY.width / 2 + 0.035 - 0.03, TROLLEY.seatTop + 0.18 + 0.04, THREE.MathUtils.clamp(pelvis.z + 0.22, -0.5, 0.3));
+        return R(p, V().set(0.55, -0.7, 0.2), V().set(0.4, -1, 0), 1.15);
+      }
+      case 'chest': {
+        const p = pushOut(this.vol, chest.clone().addScaledVector(fwdC, 0.1 - 0.012 * w).addScaledVector(upC, this.bedAngle > 40 ? 0.05 : -0.02).add(V().set(sx * 0.02 + Math.sin(t * 31) * 0.002 * w, 0, 0)), 0.05, ['chest', 'abdomen']);
+        return R(p, torso(-sx * 0.9, 0.3, -0.1), fwdC.clone().negate(), 1.25 + 0.2 * w);
+      }
+      case 'chestPalm': case 'rubChest': {
+        const rub = mode === 'rubChest' ? 0.018 : 0.003;
+        const base = chest.clone().addScaledVector(fwdC, 0.06).addScaledVector(upC, 0.03).addScaledVector(latC, -sx * 0.01);
+        base.addScaledVector(latC, Math.sin(t * 2.4) * rub).addScaledVector(upC, Math.cos(t * 2.4) * rub);
+        return R(pushOut(this.vol, base, 0.034, ['chest', 'abdomen']), torso(-sx * 0.75, 0.55, 0), fwdC.clone().negate(), 0.25);
+      }
+      case 'neck': {
+        const n = b.Neck.getWorldPosition(V());
+        return R(n.addScaledVector(fwdC, 0.09).addScaledVector(upC, -0.06 + Math.sin(t * 2.2) * 0.012).add(V().set(sx * 0.02, 0, 0)), torso(-sx * 0.75, 0.55, -0.1), fwdC.clone().negate(), 0.6);
+      }
+      case 'collar': {
+        const c = b.Spine2.localToWorld(this.collarLocal.clone()).addScaledVector(fwdC, 0.06).addScaledVector(latC, sx * 0.05).addScaledVector(fwdC, Math.max(0, Math.sin(t * 3)) * 0.015);
+        return R(c, torso(-sx * 0.3, 0.8, 0), fwdC.clone().negate(), 0.95, { pole: poleFace });
+      }
+      case 'mouth': {
+        const mouth = b.Head.localToWorld(this.headLocal.mouth.clone());
+        const m = mouth.clone().addScaledVector(fwdC, 0.08).addScaledVector(upC, -0.09).add(V().set(sx * 0.025, 0, 0));
+        const to = mouth.sub(m).normalize().add(V().set(0, 0.6, 0)).normalize();
+        return R(m, to, V().set(-sx, 0.1, 0.2).normalize(), 1.15, { pole: poleFace });
+      }
+      case 'face': {
+        const mouth = b.Head.localToWorld(this.headLocal.mouth.clone());
+        return R(mouth.addScaledVector(fwdC, 0.08).add(V().set(sx * 0.04, 0, 0)), torso(-sx * 0.6, 0.6, 0.45), fwdC.clone().negate(), 0.55, { pole: poleFace });
+      }
+      case 'forehead': {
+        const f = b.Head.localToWorld(this.palpLocal.forehead.clone()).addScaledVector(headFwd, 0.07).addScaledVector(headRight, sx * 0.02 + Math.sin(t * 4.5) * 0.035);
+        return R(f, head(-sx, 0.15, 0), headFwd.clone().negate(), 0.2, { pole: b[`${side}_UpperArm`].getWorldPosition(V()).add(torso(sx * 0.6, -0.25, 0.55)) });
+      }
+      case 'eyes': {
+        const e = b.Head.localToWorld(this.headLocal.nose.clone()).addScaledVector(headUp, 0.035).addScaledVector(headFwd, 0.06).addScaledVector(headRight, Math.sin(t * 5) * 0.008);
+        return R(e, head(0, 1, 0), headFwd.clone().negate(), 0.5, { pole: poleFace });
+      }
+      case 'adjust': {
+        const n = b.Head.localToWorld(this.headLocal.nose.clone()).addScaledVector(headFwd, 0.05).addScaledVector(headRight, sx * 0.035).addScaledVector(headUp, -0.01);
+        return R(n, head(-sx * 0.5, 0.6, 0), head(-sx * 0.4, 0, -0.6), 0.7, { pole: poleFace });
+      }
+      case 'reach': {
+        const sh = b[`${side}_UpperArm`].getWorldPosition(V());
+        const cam = this._camPos ? this._camPos.clone() : sh.clone().add(V().set(0, 0, 1));
+        const dir = cam.sub(sh).normalize();
+        return R(sh.clone().addScaledVector(dir, 0.46).add(V().set(0, -0.1, 0)), dir, V().set(0, 0.7, 0).addScaledVector(latC, -sx * 0.3), 0.2);
+      }
+      case 'scratch': {
+        const o = side === 'L' ? 'R' : 'L';
+        const p = b[`${o}_Forearm`].getWorldPosition(V()).lerp(b[`${o}_Hand`].getWorldPosition(V()), 0.45).add(V().set(0, 0.035, 0));
+        p.addScaledVector(b[`${o}_Hand`].getWorldPosition(V()).sub(b[`${o}_Forearm`].getWorldPosition(V())).normalize(), Math.sin(t * 13) * 0.012);
+        return R(p, V().set(-sx, -0.3, 0.2), V().set(0, -1, 0), 0.85);
+      }
+      case 'beat': {
+        const r = this._handSpec(side, sx, this._restFor(side));
+        r.target.addScaledVector(fwdC, 0.07).addScaledVector(upC, 0.05).add(V().set(0, 0.03, 0));
+        r.palm = V().set(0, 0.5, 0).addScaledVector(latC, -sx * 0.5).addScaledVector(fwdC, -0.3); r.curl = 0.3; r.rest = false;
+        return r;
+      }
+      case 'unbutton': {
+        // working down the shirt buttons, both hands at the placket, the left a little lower
+        const prog = this.over.hand[side] ? THREE.MathUtils.clamp((t - this.over.hand[side].from) / Math.max(1, this.over.hand[side].until - this.over.hand[side].from), 0, 1) : 0.5;
+        const c = chest.clone().addScaledVector(fwdC, 0.13).addScaledVector(upC, 0.1 - prog * 0.24 + (side === 'L' ? -0.03 : 0)).addScaledVector(latC, sx * 0.025 + Math.sin(t * 7 + sx) * 0.006);
+        return R(pushOut(this.vol, c, 0.04, ['chest', 'abdomen']), torso(-sx * 0.6, 0.5, 0.2), fwdC.clone().negate(), 0.85 + 0.15 * Math.sin(t * 9 + sx), { pole: b[`${side}_UpperArm`].getWorldPosition(V()).add(torso(sx * 0.5, -0.4, 0.2)) });
+      }
+      case 'forward': return R(chest.clone().addScaledVector(fwdC, 0.38).addScaledVector(upC, -0.18).add(V().set(sx * 0.12, 0, 0)), V().set(-sx * 0.1, -0.15, 1), V().set(sx * 0.25, -1, 0).normalize(), 0.3);
+      case 'knee': return R(knee.clone().add(V().set(-sx * 0.01, 0.085, -0.02)), V().set(-sx * 0.15, -0.85, 0.5), V().set(sx * 0.25, -1, 0).normalize(), 0.55);
+      default: return this._handSpec(side, sx, this._restFor(side));
     }
+  }
+  _restFor(side) {
+    const want = this.restMode[side] || 'lap';
+    if (this.bedAngle < 35 && want === 'lap') return 'side';
+    return want;
+  }
+
+  // Mattress (or raised backrest) height under a point; -Infinity off the trolley.
+  _bedY(p) {
+    const T = TROLLEY;
+    if (Math.abs(p.x) > T.width / 2 + 0.02 || p.z > T.footZ || p.z < T.headZ) return -Infinity;
+    if (p.z >= T.hingeZ) return T.seatTop + 0.055;
+    const th = this.bedAngle * D2R, h = 0.06;
+    const s = (h * Math.sin(th) - (p.z - T.hingeZ)) / Math.cos(th);
+    return T.seatTop - 0.05 + h * Math.cos(th) + s * Math.sin(th);
+  }
+
+  // Two-bone arm IK that picks the elbow position (turning it round the shoulder-wrist line)
+  // which keeps the upper arm and forearm out of the torso, thighs and mattress.
+  _armIK(side, sx, target, pole) {
+    const up = this.b[`${side}_UpperArm`], lo = this.b[`${side}_Forearm`], end = this.b[`${side}_Hand`];
+    const a = up.getWorldPosition(new THREE.Vector3()), bb = lo.getWorldPosition(new THREE.Vector3()), c = end.getWorldPosition(new THREE.Vector3());
+    const la = a.distanceTo(bb), lb = bb.distanceTo(c);
+    const toT = target.clone().sub(a); const d = THREE.MathUtils.clamp(toT.length(), Math.abs(la - lb) + 1e-3, la + lb - 1e-3);
+    const dir = toT.normalize();
+    const x = (la * la - lb * lb + d * d) / (2 * d), h = Math.sqrt(Math.max(0, la * la - x * x));
+    const base = pole.clone().sub(a); base.addScaledVector(dir, -base.dot(dir)).normalize();
+    const wrist = a.clone().addScaledVector(dir, d), sp = new THREE.Vector3();
+    let best = null;
+    for (const k of IK_TRIES) {
+      const pv = k === 0 ? base : base.clone().applyAxisAngle(dir, k * 0.26);
+      const elbow = a.clone().addScaledVector(dir, x).addScaledVector(pv, h);
+      let cost = Math.abs(k) * 0.012;
+      for (const [p0, p1, tt, rad] of IK_SAMPLES) {
+        sp.lerpVectors(p0 === 0 ? a : elbow, p1 === 1 ? elbow : wrist, tt);
+        const hit = bodyHit(this.vol, sp, rad);
+        if (hit) cost += hit.depth * 40;
+        const by = this._bedY(sp); if (sp.y < by + rad) cost += (by + rad - sp.y) * 40;
+      }
+      if (!best || cost < best.cost) best = { cost, elbow };
+      if (k === 0 && cost < 0.004) break;
+    }
+    (this.ikCost || (this.ikCost = {}))[side] = best.cost;
+    this._aim(up, lo, best.elbow.clone().sub(a));
+    const e2 = lo.getWorldPosition(new THREE.Vector3());
+    this._aim(lo, end, wrist.sub(e2));
   }
 
   // Waves of ischaemic pain (signs.painWaves), sighs (anxiety) and swallowing (nausea).
@@ -737,8 +1107,17 @@ export class Patient {
       if (Math.random() < 0.12 + s.drowsy * 0.3 && !this.speech) this.glanceAway = 0.8 + Math.random() * 1.4;
     }
     this.glanceAway -= dt;
+    this._camPos = camPos;
     const target = camPos.clone().add(this.saccade);
-    if (this.glanceAway > 0) target.add(_a.set(0.6, -0.5, 0.8));
+    // the behaviour AI chooses what he attends to (a speaker, the monitor, the door, his hands...)
+    const ml = this.mindLook && this.mindLook.until > this.t ? this.mindLook : null;
+    if (ml) {
+      const hp0 = b.Head.getWorldPosition(_b);
+      if (ml.what === 'point' && ml.p) target.copy(ml.p).add(this.saccade);
+      else if (ml.what === 'down') target.copy(hp0).add(_a.set(0, -0.75, 0.75));
+      else if (ml.what === 'up') target.copy(hp0).add(_a.set(0.1, 1.2, 0.5));
+      else if (ml.what === 'away') target.copy(hp0).add(_a.set(ml.side || 0.7, -0.15, 0.9));
+    } else if (this.glanceAway > 0) target.add(_a.set(0.6, -0.5, 0.8));
     const lfw = this.lf ? this.lf.wave : 0;
     if (lfw > 0.05) target.add(_a.set(0, -0.9 * lfw, 0));
     const lo = this.over.look;
@@ -751,6 +1130,7 @@ export class Patient {
       else if (lo.what === 'ahead') { const cq0 = b.Spine2.getWorldQuaternion(new THREE.Quaternion()); target.copy(b.Head.getWorldPosition(_a)).add(this.fwdLocal.Spine2.clone().applyQuaternion(cq0)).add(_b.set(0, -0.15, 0)); }
     }
 
+    const gaze = target.clone();
     const head = b.Head, hp = head.getWorldPosition(new THREE.Vector3());
     const cq = b.Spine2.getWorldQuaternion(new THREE.Quaternion());
     const fwd = this.fwdLocal.Spine2.clone().applyQuaternion(cq), up = this.upLocal.Spine2.clone().applyQuaternion(cq);
@@ -777,12 +1157,12 @@ export class Patient {
       this._rotAxis(b.Head, hu, n3(0.37, 2) * 1.2 * D2R);
       this._rotAxis(b.Head, hf, (n3(0.29, 3) * 0.8 + lf.wave * 3) * D2R);
     }
-    // eyes: track the camera within ±25° of the head direction
+    // eyes: on whatever he is looking at, within ±25° of the head direction (they lead the head)
     const hf = headFwd();
     for (const e of ['LEye', 'REye']) {
       const eb = b[e]; if (!eb) continue;
       const ep = eb.getWorldPosition(new THREE.Vector3());
-      const d = camPos.clone().add(this.glanceAway > 0 ? _a.set(0.6, -0.5, 0.8) : _a.set(0, 0, 0)).add(new THREE.Vector3(0, -1.1 * lfw, 0)).sub(ep).normalize();
+      const d = gaze.clone().add(_a.set(0, -0.2 * lfw, 0)).sub(ep).normalize();
       const ang = d.angleTo(hf);
       if (ang > 0.44) d.copy(hf).lerp(d, 0.44 / ang).normalize();
       const cur = this.fwdLocal[e].clone().applyQuaternion(eb.getWorldQuaternion(new THREE.Quaternion()));
@@ -819,6 +1199,15 @@ export class Patient {
     }
     if (lf.sigh > 0.001 && breath < 0.6) { W.AU_25_LipsPart = Math.max(W.AU_25_LipsPart, 0.35 * lf.sigh); W.AK_25_JawOpen = Math.max(W.AK_25_JawOpen, 0.08 * lf.sigh); }
     if (lf.swallow > 0.001) { W.AA_VI_01_PP = 0.6 * lf.swallow; W.AU_25_LipsPart = W.AU_25_LipsPart * (1 - lf.swallow); }
+    // mood from the behaviour AI: fear lifts the inner brows and widens the eyes, worry pulls the
+    // mouth down, relief softens the face into a faint smile
+    const Md = this.mood;
+    if (Md) {
+      W.AK_03_BrowInnerUp = Math.min(1, W.AK_03_BrowInnerUp + 0.4 * Md.fear + 0.2 * Md.worry);
+      W.AK_21_EyeWideLeft = Math.min(1, W.AK_21_EyeWideLeft + 0.25 * Md.fear * (1 - s.drowsy)); W.AK_22_EyeWideRight = Math.min(1, W.AK_22_EyeWideRight + 0.25 * Md.fear * (1 - s.drowsy));
+      W.AK_30_MouthFrownLeft = Math.min(1, W.AK_30_MouthFrownLeft + 0.15 * Md.worry); W.AK_31_MouthFrownRight = Math.min(1, W.AK_31_MouthFrownRight + 0.15 * Md.worry);
+      W.AK_44_MouthSmileLeft = Math.max(W.AK_44_MouthSmileLeft || 0, 0.22 * Md.relief); W.AK_45_MouthSmileRight = Math.max(W.AK_45_MouthSmileRight || 0, 0.22 * Md.relief);
+    }
     // transient reaction expressions (wince, smile, open mouth)
     this.over.expr = this.over.expr.filter((e) => e.until > this.t);
     for (const e of this.over.expr) { const k = Math.sin(Math.min(1, (this.t - e.from) / (e.until - e.from)) * Math.PI); W[e.k] = Math.max(W[e.k] || 0, e.w * k); }
@@ -834,8 +1223,9 @@ export class Patient {
     let blink = 0;
     if (this.blinkT >= 0) { const dur = 0.16 + s.drowsy * 0.25; this.blinkT += dt; blink = Math.sin(Math.min(1, this.blinkT / dur) * Math.PI); if (this.blinkT > dur) this.blinkT = -1; }
     const lidDroop = this.morph.AU_41_LidDroop || 0;
-    this.morph.AK_09_EyeBlinkLeft = Math.min(1, blink + lidDroop * 0.25 + wv * 0.45);
-    this.morph.AK_10_EyeBlinkRight = Math.min(1, blink + lidDroop * 0.25 + wv * 0.45);
+    this.lids = smooth(this.lids, this.lidsT, 3, dt);
+    this.morph.AK_09_EyeBlinkLeft = Math.min(1, blink + lidDroop * 0.25 + wv * 0.45 + this.lids);
+    this.morph.AK_10_EyeBlinkRight = Math.min(1, blink + lidDroop * 0.25 + wv * 0.45 + this.lids);
 
     // visemes from the current utterance
     for (const v of VISEMES) this.vis[v] = smooth(this.vis[v] || 0, 0, 18, dt);

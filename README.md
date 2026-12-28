@@ -5,7 +5,64 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
-**Version 4 (Cuneo MVP)** focuses on one tailor-made case: **a severe heart attack followed through the patient's whole journey** in a Pronto Soccorso in Cuneo, Italy.
+**Version 7 (Cuneo MVP, current)** lets the nurse undress Roberto:
+* **Ask him to undress** (point at his face, then *Ask him to undress*). He works at his shirt buttons with both hands while you help. Then the view dips to black for a moment, and he is in his underwear with a hospital sheet over him from the waist down. His chest is exposed for electrodes and pads, and his dignity is kept.
+* **Undressing comes first.** Monitoring, the 12-lead ECG and pads go on bare skin. Until he is undressed, the menu says his clothes are in the way.
+* **On the bare chest:**
+  * monitor electrodes in IEC colours, with leads to a junction on his left side
+  * defibrillator pads (right infraclavicular and apex), wired to the defibrillator
+  * the blood pressure cuff sized to the bare arm
+* **The sheet** drapes over his real knees and toes, follows a raised knee and hangs over the trolley edges.
+* **The undressed body** is the free **MakeHuman** base body (CC0), built offline (`tools/bare-body/`):
+  * shaped as a 58-year-old man, average build, a little heavy
+  * fitted joint by joint to Roberto's skeleton and weighted to his bones
+  * his own head and expressions stay on top; the body's neck narrows just inside his head's neck and takes the head's bone weights at the join, so there is no seam when he turns
+  * the skin is painted procedurally to match his neck and hands: pores, redder knees and elbows, areolae, a little grey chest hair and navy briefs
+  * the clinical skin signs (pallor, sweat) reach the torso
+  * the arms keep clear of the slimmer bare body too, because the body volumes switch with it
+* Only Roberto (the default patient) has the undressed body for now. With the alternative patient, undressing is recorded but he stays dressed.
+
+**Version 6** made Roberto behave like a person:
+* **A behaviour AI runs in the background on the headset** (`src/patient/mind.js`), with no internet needed. It perceives the bay:
+  * where you are and what you are looking at
+  * who is talking or walking in
+  * monitor alarms
+  * what has just been done to him
+
+  It keeps a small emotional state (fear, trust, relief, physical discomfort) driven by his physiology and by your care, and from these it chooses what he does on his own:
+  * **Attention:** he turns to whoever speaks, watches Marco walk in, follows your eyes to the monitor, looks down when worried, glances at the door, looks at his new cannula, and lets his eyes rest when lying back.
+  * **Body:** he wipes the sweat from his forehead, rubs his chest, tugs his collar, brings a hand to his mouth when nauseated, and grips the rail or the sheet when frightened or in pain. He reaches out for you when scared, adjusts the oxygen tubing, shifts on the mattress, draws a knee up, and changes where his hands rest.
+  * **Voice:** he speaks without being asked. He asks whether it is his heart, wants his wife told where he is, and asks about the beeping. He says he feels sweaty, asks for water, asks what the cath lab will do to him, says "I'm scared" and reaches for you, and thanks you when the pain eases. These lines appear in the case log.
+  * **Gestures while he talks:** nods and head shakes, a hand to the chest on "here", a glance at the door when he mentions his wife, and small beat gestures.
+
+  Behaviours are scored by how much his state calls for them, chosen with some randomness and given cooldowns, so no two runs look the same. With the optional AI voice, his body follows the AI's words as they stream in, and the AI is told how he feels so its tone matches.
+* **Arms that stay outside the body.** At load, the torso and thighs are measured from the avatar's own mesh, jacket included. The arm solver then picks the elbow position that keeps the upper arm and forearm out of the body and the mattress. Resting hands land on the surface of the thigh or belly or on the mattress, not inside them, and drift outwards if an arm still cannot clear. Hands rest where the bed position allows: top of the thigh, on the belly, or on the mattress beside the hip.
+* **No computer in the bay.** The workstation and its black screen are gone, and the lighting was rebaked without them. Status, pause and end are on the patient chart hooked over the foot of the bed.
+
+**Version 5** made the case simpler to play and more lifelike:
+* **One scenario only.** The app opens straight into the heart attack case: no scenario library, no picking. The asthma, sepsis and anaphylaxis cases are still in the code, switched off in `config.json` (`"enabled": false`).
+* **No floating screen.** You work by pointing at real objects in the bay. A soft blue ring marks each thing you can use. Point at it to see its name, press the trigger for a short menu of what you can do with it, and the result appears as a small card beside it for a few seconds:
+  * **Giulia** for the handover questions
+  * **Roberto's face** to talk to him, **his chest** to examine him
+  * **the monitor** for obs and NIBP
+  * **the ECG cart** for the 12-lead, which prints as a paper sheet you hold and can show to the doctor
+  * **the defibrillator** for pads
+  * **the medicine tray** for aspirin, GTN and morphine
+  * **the IV tray** for cannula, bloods and BM
+  * **the oxygen flowmeter**, **the wall phone** (doctor, nurse in charge, 2222), **the gel dispenser** and **the bed handset**
+  * **Marco** for the cath lab handover
+  * **the patient chart** on a clipboard at the foot of the bed, for status, pause and ending the case
+
+  There is no computer in the bay. The menu and the debrief float beside you, outside the case.
+* **Positions that change with the case.** The trolley backrest really moves, at 64° sitting, 45° semi-recumbent or 10° lying flat, and Roberto lies back with it. The instructor chooses the arrival position (`"startPosition"` in `config.json`, or `?pos=sit|semi|flat` in the URL), and the nurse changes it from the bed handset. Roberto's posture also follows his condition:
+  * relaxed back against the pillow when comfortable
+  * leaning forward with a hand to his mouth when nauseated
+  * slumped and grey in a faint during the run of VT
+
+  Lying him flat during the faint raises his blood pressure. Lying him flat at other times makes him uneasy and nauseated, and he asks to sit up. The debrief scores whether you positioned him safely.
+* **You start at the foot of the bed**, with Giulia beside the trolley and the monitor, equipment and patient all in view.
+
+**Version 4** focused on one tailor-made case: **a severe heart attack followed through the patient's whole journey** in a Pronto Soccorso in Cuneo, Italy.
 * **The triage nurse hands over in person.** Giulia stands at the bedside in scrubs with the triage sheet and gives the SBAR handover aloud (lip-synced, with subtitles above her head). She glances at the patient and her notes while she talks. Before she goes back to triage you can ask her five questions (onset time, medicines given, allergies, family, read-back). Then she walks out of the bay.
 * **The full journey, start to finish.** Assessment, 12-lead ECG within 10 minutes, STEMI recognised, cath lab activated, aspirin and nitrate, IV and pads. Then the **cath lab nurse, Marco, walks in from the corridor** and you hand Roberto over with SBAR. Marco asks for whatever you left out, and the patient leaves for the cath lab.
 * **A Journey tab in the debrief** shows each stage on a timeline against its target: arrival, first contact, ECG, cath lab activation, aspirin, team arrival, handover and departure.
@@ -132,7 +189,7 @@ adb reverse tcp:8080 tcp:8080        # Quest connected by USB, developer mode on
 Then open `http://localhost:8080` in the Quest Browser. (Meta Quest Developer Hub can also set up the port forward.)
 
 ### Desktop preview
-Open the URL in Chrome or Edge and click **Desktop preview**: drag to look, WASD to move, click buttons,
+Open the URL in Chrome or Edge and click **Desktop preview**: drag to look, WASD to move, click a blue ring to use an object,
 Space to reset the view, click-and-hold a ring on the patient to examine, hold **T** to talk. To test VR on a desktop, use Meta's *Immersive Web Emulator* browser extension.
 
 ### Quality settings
@@ -156,8 +213,8 @@ clinical guidance:
 * decimal commas in Italian
 
 ### Controls in VR
-* **Point + trigger** (or **pinch** with hand tracking): press buttons on the workstation screen
-* **B / Y** (or grip away from the patient): bring the panel in front of you (it starts docked on the workstation on wheels)
+* **Point + trigger** (or **pinch** with hand tracking) at a blue ring: open that object's menu and choose an action
+* **B / Y** (or grip away from the patient) during the case: show a short status card (time, position, what has been done)
 * **Grip on a blue ring on the patient:** examine by touch (pulse, skin, capillary refill, chest)
 * **Hold A / X:** talk to the patient (when the talking patient is set up)
 * **Left thumbstick:** move · **Right thumbstick:** snap turn 30°
@@ -268,9 +325,13 @@ on each headset (last 500).
   "institution": "St Elsewhere ED", "cohort": "Band 5 preceptorship · Mar 2027",
   "resultsEndpoint": "https://script.google.com/macros/s/…/exec", "resultsKey": "…",
   "defaultLang": "en", "requireLearnerId": true, "coach": true, "speed": 1, "voice": true,
-  "scenarios": { "sepsis": { "minutes": 15, "deadlines": { "abx": 1800 } }, "stemi": { "enabled": false } }
+  "scenarios": {
+    "stemi": { "startPosition": "sit" },
+    "asthma": { "enabled": false }, "sepsis": { "enabled": false }, "anaphylaxis": { "enabled": false }
+  }
 }
 ```
+This is the Cuneo set-up: only the heart attack case is switched on, so the headset goes straight into it, and Roberto arrives sitting up. Use `"semi"` or `"flat"` for another arrival position, or add `?pos=flat` to the URL for a single session. When only one scenario is enabled and `requireLearnerId` is true, the learner enters their ID first and the case then starts.
 
 ---
 
@@ -302,7 +363,7 @@ index.html                 landing page, import map, Enter VR button
 dashboard.html             instructor dashboard (src/dashboard/dashboard.js)
 config.json                headset settings (written by the dashboard)
 src/main.js                renderer, XR session, app state machine, wiring
-src/world/environment.js   ED cubicle, lighting, trolley, wall services, IV stand, workstation
+src/world/environment.js   ED cubicle, lighting, trolley, wall services, IV stand, bedside kit
 src/world/materials.js     shared PBR materials
 src/world/bake.js          baked lighting: static-set export, lightmap materials, room reflections
 src/world/optimize.js      static batching for Quest 2
@@ -313,6 +374,9 @@ src/ai/persona.js          who each patient is, their live state, and phrases th
 src/world/monitor.js       live bedside monitor (canvas texture)
 src/world/ecg12.js         12-lead ECG generator
 src/patient/patient.js     avatar loading, seated pose/IK, breathing, gaze, face, devices
+src/patient/mind.js        behaviour AI: attention, self-touch, comfort moves, unprompted speech, co-speech gestures
+src/patient/body.js        torso and thigh volumes measured from the avatar, so the arms stay outside the body
+tools/bare-body/           offline build of the undressed body (MakeHuman CC0 fitted to the avatar)
 src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat, subsurface, scrubs)
 src/patient/colleague.js   staff at the bedside (triage nurse, cath lab nurse): pose, gaze, lip-sync, walking
 src/patient/cable.js       drooping cables and tubing
@@ -373,5 +437,6 @@ The physiology model is deliberately simplified.
 ## Licences
 * three.js: MIT (`vendor/three/LICENSE`)
 * Microsoft Rocketbox avatars: MIT, © 2020 Microsoft (`assets/patients/LICENSE-Rocketbox.txt`)
+* Undressed body: built from the MakeHuman base mesh, targets, skeleton and weights, CC0 (`tools/bare-body/`)
 * xatlas (lightmap UV unwrapping, used by the bake tool only): MIT (`tools/bake/third_party/xatlas/LICENSE`)
 * Simulator source code: written for this project; add the licence you prefer.

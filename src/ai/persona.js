@@ -141,14 +141,14 @@ function stateLines(S, patient, lang) {
   return out;
 }
 
-export function personaInstructions(S, patient, lang) {
+export function personaInstructions(S, patient, lang, mood = '') {
   const sc = S.sc, it = lang === 'it';
   const p = sc.patient;
   const who = it
     ? `Sei ${S.pname()}, ${p.age} anni (${tx(p.sex)}), nato/a il ${p.dob}.`
     : `You are ${S.pname()}, aged ${p.age} (${tx(p.sex)}), date of birth ${p.dob}.`;
   const facts = (CASE[sc.id] || {})[it ? 'it' : 'en'] || '';
-  return `${RULES[it ? 'it' : 'en']}\n\n${who}\n${facts}\n\n${it ? 'STATO ATTUALE' : 'CURRENT STATE'}:\n- ${stateLines(S, patient, lang).join('\n- ')}`;
+  return `${RULES[it ? 'it' : 'en']}\n\n${who}\n${facts}\n\n${it ? 'STATO ATTUALE' : 'CURRENT STATE'}:\n- ${[...stateLines(S, patient, lang), ...(mood ? [mood] : [])].join('\n- ')}`;
 }
 
 // What the nurse said that counts as a simulator action.
