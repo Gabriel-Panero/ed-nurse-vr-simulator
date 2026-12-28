@@ -4,7 +4,7 @@ export default {
   'landing.badge': 'WEBXR · META QUEST',
   'landing.title': 'Simulatore VR infermieristico di PS',
   'landing.sub': 'Un box di Pronto Soccorso con un paziente seduto che può peggiorare. Valuta con l\'ABCDE, tratta, attiva il medico con SBAR e rivedi un debriefing oggettivo.',
-  'landing.li1': '4 scenari: asma grave, sepsi, dolore toracico (STEMI), anafilassi',
+  'landing.li1': 'In evidenza: un infarto grave seguito dalla consegna del triage fino all\'emodinamica (PS Cuneo). Inoltre asma, sepsi e anafilassi',
   'landing.li2': 'Monitor multiparametrico, NEWS2, ECG a 12 derivazioni, controlli di sicurezza sui farmaci',
   'landing.li3': 'Controller o mani: punta e premi il grilletto (o fai pinch) per selezionare',
   'landing.desktop': 'Anteprima desktop',
@@ -150,4 +150,10 @@ export default {
   'ai.error': 'Connessione vocale non riuscita: {e}', 'ai.code': 'Codice di accesso per il paziente parlante', 'ai.badCode': 'Codice di accesso non accettato', 'ai.mic': 'Microfono bloccato: consentilo per questo sito nelle impostazioni del browser',
   'ai.you': 'Tu', 'ai.tapTalk': 'Tocca per parlare', 'ai.tapSend': 'Tocca per inviare',
   'ai.send': 'Invia', 'ai.listeningTap': 'In ascolto… tocca Invia quando hai finito',
+  // collega al letto (consegna dal triage) e percorso del paziente
+  'brief.ask': 'Chiedi a {name}', 'brief.askSub': 'prima che torni al triage', 'brief.repeat': '↻ Ripeti', 'brief.objectivesBtn': '🎯 Obiettivi', 'brief.askBtn': '← Chiedi a {name}',
+  'why.cathTeam': "L'emodinamica non è ancora arrivata", 'why.departed': 'Consegna già fatta',
+  's.departed': "{first} parte per l'emodinamica con l'équipe. La tua parte del suo percorso è conclusa.",
+  'out.transfer': "Consegnato all'emodinamica",
+  'deb.journey': 'Percorso', 'deb.journeyTitle': 'Il percorso del paziente', 'deb.notReached': 'non raggiunto', 'deb.target': 'obiettivo {t}',
 };

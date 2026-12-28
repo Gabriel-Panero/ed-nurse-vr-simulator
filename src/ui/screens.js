@@ -37,7 +37,7 @@ function menu(ui, app) {
     ui.text(tx(sc.title), x + 24, y + 46, { size: tx(sc.title).length > 28 ? 24 : 28, weight: 'bold', maxW: w - 175 });
     ui.rect(x + w - 150, y + 20, 130, 36, { fill: sc.level === 3 ? C.bad : C.warn, r: 18 }); ui.text(tx(sc.difficulty), x + w - 85, y + 45, { size: 19, weight: 'bold', align: 'center' });
     ui.text(`${tx(sc.avatars[0].name)}, ${sc.patient.age} ${tx(sc.patient.sex)[0]}`, x + 24, y + 86, { size: 24, color: C.accent2, weight: '600' });
-    ui.text(`${tx(sc.patient.complaint)}  ·  ${t('minutes', { m: app.act.minutes(sc) })}`, x + 24, y + 118, { size: 20, color: C.dim, maxW: w - 48 });
+    ui.text(`${sc.setting ? tx(sc.setting) : tx(sc.patient.complaint)}  ·  ${t('minutes', { m: app.act.minutes(sc) })}`, x + 24, y + 118, { size: 20, color: sc.setting ? C.accent2 : C.dim, maxW: w - 48 });
     tx(sc.objectives).slice(0, 2).forEach((o, k) => ui.wrap('• ' + o, x + 24, y + 156 + k * 54, w - 48, { size: 19, color: '#c9d5e2', maxLines: 2 }));
     ui.hit('sc_' + sc.id, x, y, w, h, () => app.act.selectScenario(sc.id));
   });
@@ -62,9 +62,24 @@ function briefing(ui, app) {
     ui.rect(40, y - 30, 46, 46, { fill: C.accent, r: 10 }); ui.text(k, 63, y + 2, { size: 28, weight: 'bold', align: 'center' });
     y += Math.max(58, ui.wrap(S.fill(tx(h[k])), 104, y, 720, { size: 23 }) + 20);
   }
-  ui.rect(860, 180, 380, 420, { fill: C.card, r: 14 });
-  ui.text(t('brief.objectives'), 880, 222, { size: 23, weight: 'bold', color: C.accent2 });
-  let oy = 262; for (const o of tx(sc.objectives)) oy += ui.wrap('• ' + o, 880, oy, 340, { size: 19, color: '#d4dee9' }) + 10;
+  ui.rect(860, 180, 380, 480, { fill: C.card, r: 14 });
+  const col = sc.colleague;
+  if (col && !app.showObjectives) {
+    // the triage nurse is still at the bedside: ask her before she leaves
+    ui.text(t('brief.ask', { name: tx(col.name) }), 880, 214, { size: 23, weight: 'bold', color: C.accent2, maxW: 340 });
+    ui.text(t('brief.askSub'), 880, 240, { size: 16, color: C.dim, maxW: 340 });
+    col.questions.forEach((q, i) => {
+      const asked = S.flags.colleagueAsked[q.id] != null;
+      ui.button('cq_' + q.id, 876, 252 + i * 64, 348, 58, tx(q.q), () => app.act.askColleague(q.id), { size: 17, badge: asked ? '✓' : null, tone: asked ? 'ghost' : 'normal' });
+    });
+    const yb = 252 + col.questions.length * 64 + 2;
+    ui.button('crepeat', 876, yb, 170, 52, t('brief.repeat'), () => app.act.repeatHandover(), { tone: 'ghost', size: 17, align: 'center' });
+    ui.button('cobj', 1054, yb, 170, 52, t('brief.objectivesBtn'), () => { app.showObjectives = true; app.panel.invalidate(); }, { tone: 'ghost', size: 17, align: 'center' });
+  } else {
+    ui.text(t('brief.objectives'), 880, 222, { size: 23, weight: 'bold', color: C.accent2 });
+    let oy = 262; for (const o of tx(sc.objectives)) oy += ui.wrap('• ' + o, 880, oy, 340, { size: 19, color: '#d4dee9' }) + 10;
+    if (col) ui.button('cask', 876, 598, 348, 52, t('brief.askBtn', { name: tx(col.name) }), () => { app.showObjectives = false; app.panel.invalidate(); }, { tone: 'ghost', size: 18, align: 'center' });
+  }
   ui.button('back', 40, 690, 220, 80, t('brief.back'), () => app.act.menu(), { tone: 'ghost' });
   const needId = app.config.requireLearnerId && !app.learner;
   ui.button('start', 880, 680, 360, 96, t('brief.start'), () => app.act.start(), { tone: 'primary', size: 30, align: 'center', sub: needId ? t('brief.signin') : t('brief.startSub'), disabled: needId });
@@ -92,7 +107,7 @@ function running(ui, app) {
     ui.button('tab_' + id, 16, 100 + i * 92, 250, 82, t('tab.' + id), () => { app.tab = id; app.panel.invalidate(); }, { selected: app.tab === id, sub: done ? t('run.done', { n: done }) : ' ', size: 22 });
   });
 
-  ACTIONS.filter((a) => a.tab === app.tab).forEach((a, i) => {
+  ACTIONS.filter((a) => a.tab === app.tab && (!a.only || a.only.includes(sc.id))).forEach((a, i) => {
     const x = 282 + (i % 2) * 304, y = 100 + Math.floor(i / 2) * 96;
     const chk = S.canDo(a.id); const n = S.count(a.id); const busy = S.busy && S.busy.id === a.id;
     ui.button('a_' + a.id, x, y, 294, 86, aLabel(a), () => app.act.perform(a.id), {
@@ -240,14 +255,44 @@ function debrief(ui, app) {
   if (D.criticalMissed.length) ui.wrap(t('deb.missed', { x: D.criticalMissed.map((i) => tx(i.label)).join('; ') }), 40, dy + 4, 320, { size: 17, color: '#ff8a8f', maxLines: 3 });
   if (app.saveStatus) ui.text(app.saveStatus, 40, 690, { size: 15, color: C.dim, maxW: 330 });
 
-  const tabs = [['actions', t('deb.actions')], ['trends', t('deb.trends')], ['timeline', t('deb.timeline')], ['reflect', t('deb.reflect')]];
-  tabs.forEach(([id, l], i) => ui.button('dt_' + id, 390 + i * 178, 126, 168, 58, l, () => { app.debriefTab = id; app.scroll = 0; }, { selected: app.debriefTab === id, align: 'center', size: 21 }));
-  ui.button('sup', 1110, 126, 66, 58, '▲', () => { app.scroll = Math.max(0, app.scroll - 2); }, { tone: 'ghost', align: 'center' });
-  ui.button('sdn', 1186, 126, 66, 58, '▼', () => { app.scroll += 2; }, { tone: 'ghost', align: 'center' });
+  const tabs = [...(D.journey ? [['journey', t('deb.journey')]] : []), ['actions', t('deb.actions')], ['trends', t('deb.trends')], ['timeline', t('deb.timeline')], ['reflect', t('deb.reflect')]];
+  const five = tabs.length > 4, tw = five ? 141 : 168, tg = five ? 5 : 10;
+  tabs.forEach(([id, l], i) => ui.button('dt_' + id, 390 + i * (tw + tg), 126, tw, 58, l, () => { app.debriefTab = id; app.scroll = 0; }, { selected: app.debriefTab === id, align: 'center', size: five ? 17 : 21 }));
+  ui.button('sup', five ? 1126 : 1110, 126, five ? 60 : 66, 58, '▲', () => { app.scroll = Math.max(0, app.scroll - 2); }, { tone: 'ghost', align: 'center' });
+  ui.button('sdn', five ? 1192 : 1186, 126, five ? 60 : 66, 58, '▼', () => { app.scroll += 2; }, { tone: 'ghost', align: 'center' });
   ui.rect(390, 196, 862, 490, { fill: C.card, r: 14 });
-  ({ actions: dActions, trends: dTrends, timeline: dTimeline, reflect: dReflect })[app.debriefTab](ui, app, D);
+  ({ journey: dJourney, actions: dActions, trends: dTrends, timeline: dTimeline, reflect: dReflect })[app.debriefTab](ui, app, D);
   ui.button('retry', 390, 700, 420, 84, t('deb.retry'), () => app.act.retry(), { tone: 'primary', align: 'center', size: 25 });
   ui.button('menu', 832, 700, 420, 84, t('deb.menu'), () => app.act.menu(), { tone: 'ghost', align: 'center', size: 25 });
+}
+
+// The patient's journey through the department, from arrival to leaving for the cath lab.
+function dJourney(ui, app, D) {
+  const J0 = D.journey || [], x0 = 450, x1 = 1200, y = 330;
+  const J = [...J0.filter((j) => j.t != null).sort((a, b) => a.t - b.t), ...J0.filter((j) => j.t == null)];
+  const tmax = Math.max(60, D.t, ...J.map((j) => j.t || 0));
+  const X = (tt) => x0 + (tt / tmax) * (x1 - x0);
+  ui.text(t('deb.journeyTitle'), 420, 240, { size: 24, weight: 'bold', color: C.accent2 });
+  ui.rect(x0, y - 4, x1 - x0, 8, { fill: '#2b3b4c', r: 4 });
+  const done = J.filter((j) => j.t != null);
+  if (done.length) ui.rect(x0, y - 4, Math.max(8, X(Math.max(...done.map((j) => j.t))) - x0), 8, { fill: C.accent, r: 4 });
+  J.forEach((j, i) => {
+    const has = j.t != null, late = has && j.target != null && j.t > j.target;
+    const cx = has ? X(j.t) : x1 - 10 - (J.length - 1 - i) * 4;
+    ui.rect(cx - 11, y - 11, 22, 22, { fill: !has ? '#3a4a5a' : late ? C.warn : C.ok, r: 11 });
+    if (has) ui.text(String(i + 1), cx, y + 7, { size: 15, weight: 'bold', align: 'center', color: '#0b1118' });
+  });
+  // list with times and targets
+  let ly = 380;
+  J.forEach((j, i) => {
+    const has = j.t != null, late = has && j.target != null && j.t > j.target;
+    const mark = !has ? ['○', C.dim] : late ? ['◐', C.warn] : ['●', C.ok];
+    ui.text(mark[0], 432, ly, { size: 22, color: mark[1], align: 'center' });
+    ui.text(`${i + 1}. ${tx(j.label)}`, 456, ly, { size: 20, weight: '600', maxW: 520 });
+    ui.text(has ? fmt(j.t) : t('deb.notReached'), 1060, ly, { size: 20, color: mark[1], align: 'right', weight: 'bold' });
+    if (j.target != null) ui.text(t('deb.target', { t: fmt(j.target) }), 1236, ly, { size: 16, color: C.dim, align: 'right' });
+    ly += 40;
+  });
 }
 
 function dActions(ui, app, D) {

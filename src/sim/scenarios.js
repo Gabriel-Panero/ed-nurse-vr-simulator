@@ -5,9 +5,10 @@
 //    Campaign hour-1 bundle, ESC 2023 ACS, ERC/EAACI anaphylaxis, NEWS2).
 // One physiology and scoring model per scenario; texts and guideline targets switch with the language.
 // For simulation-based education only: review against local policy before use.
-import { L, glucose, num } from '../i18n/i18n.js';
+import { L, glucose, num, tx } from '../i18n/i18n.js';
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const fmtT = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const first = (id) => (S) => S.first(id);
 const firstOf = (...ids) => (S) => { const ts = ids.map((i) => S.first(i)).filter((t) => t != null); return ts.length ? Math.min(...ts) : null; };
 const after = (id, afterId) => (S) => { const a = S.first(afterId); if (a == null) return null; const t = S.times(id).find((x) => x > a); return t ?? null; };
@@ -267,27 +268,68 @@ const sepsis = {
 };
 
 // ===========================================================================
+// Cuneo MVP: one adult man with a severe heart attack (anterior STEMI), followed through
+// his whole journey in a Pronto Soccorso in Cuneo: face-to-face handover from the triage
+// nurse at the bedside, assessment, 12-lead ECG, recognition and cath-lab activation,
+// first treatment, and the nurse's own structured handover to the cath lab team.
+// Italian practice (ESC 2023 ACS guidance, Italian 5-code triage) in both languages.
 const stemi = {
-  id: 'stemi', minutes: 12,
-  title: { en: 'Chest pain: acute coronary syndrome', it: 'Dolore toracico: sindrome coronarica acuta' },
+  id: 'stemi', minutes: 15,
+  title: { en: 'Heart attack: triage to cath lab', it: 'Infarto: dal triage all\'emodinamica' },
   difficulty: { en: 'Intermediate', it: 'Intermedio' }, level: 2,
+  setting: { en: 'Pronto Soccorso, Cuneo · Box 7', it: 'Pronto Soccorso, Cuneo · Box 7' },
   avatars: [
-    { id: 'Male_Adult_13', name: { en: 'Graham Fletcher', it: 'Roberto Colombo' } },
-    { id: 'Male_Adult_12', name: { en: 'Daniel Boateng', it: 'Daniel Boateng' } },
+    { id: 'Male_Adult_03', name: { en: 'Roberto Colombo', it: 'Roberto Colombo' } },
+    { id: 'Male_Adult_14', name: { en: 'Giorgio Bertola', it: 'Giorgio Bertola' } },
   ],
-  voice: { gender: 'male', rate: 0.95, pitch: 0.95 },
-  patient: { age: 58, sex: { en: 'Male', it: 'M' }, dob: '21/06/1968', hospNo: 'RX9033182', weight: 92, complaint: { en: 'Central chest pain', it: 'Dolore toracico retrosternale' } },
+  voice: { gender: 'male', rate: 0.92, pitch: 0.92 },
+  patient: { age: 58, sex: { en: 'Male', it: 'M' }, dob: '21/06/1968', hospNo: 'PS 26/048213', weight: 92, complaint: { en: 'Crushing central chest pain', it: 'Dolore toracico oppressivo' } },
   objectives: {
-    en: ['Recognise possible ACS and record a 12-lead ECG within 10 minutes', 'Identify an ST-elevation MI and escalate immediately (primary PCI pathway)', 'Give aspirin and GTN safely; avoid unnecessary oxygen', 'Understand why a low NEWS2 does not rule out a time-critical emergency'],
-    it: ['Riconoscere una possibile SCA ed eseguire l\'ECG a 12 derivazioni entro 10 minuti', 'Identificare uno STEMI e attivare subito il percorso (emodinamica, PCI primaria)', 'Somministrare in sicurezza ASA e nitrati; ossigeno solo se SpO₂ <90% (ESC)', 'Comprendere perché un NEWS2 basso non esclude un\'emergenza tempo-dipendente'],
+    en: ['Take a face-to-face handover from triage actively: ask, clarify, read back', 'Record a 12-lead ECG within 10 minutes of arrival and recognise an anterior STEMI', 'Escalate at once so the cath lab is activated; give aspirin and nitrate safely (oxygen only if SpO₂ < 90%)', 'Hand the patient over to the cath lab team with a complete, structured SBAR'],
+    it: ['Ricevere la consegna dal triage in modo attivo: domandare, chiarire, ripetere', 'Eseguire l\'ECG a 12 derivazioni entro 10 minuti dall\'arrivo e riconoscere uno STEMI anteriore', 'Attivare subito il medico e l\'emodinamica; ASA e nitrato in sicurezza (ossigeno solo se SpO₂ < 90%)', 'Consegnare il paziente all\'équipe di emodinamica con un SBAR completo e strutturato'],
+  },
+  // The triage nurse stands at the bedside and gives this handover aloud.
+  colleague: {
+    avatar: 'Female_Adult_17', scrubs: '#3f74ad',
+    name: { en: 'Giulia', it: 'Giulia' }, role: { en: 'Triage nurse', it: 'Infermiera di triage' },
+    voice: { gender: 'female', rate: 1.02, pitch: 1.08 },
+    badge: { en: ['GIULIA', 'Triage nurse · ED'], it: ['GIULIA', 'Infermiera · PS'] },
+    sheet: { en: ['TRIAGE SHEET', 'CODE 2 · ORANGE', 'COLOMBO Roberto, 58 M', 'Chest pain since 09:40', 'BP 160/94  HR 96  SpO2 97%', 'RR 20  Pain 8/10', 'ECG: not done', 'Allergies: denies'],
+      it: ['SCHEDA DI TRIAGE', 'CODICE 2 · ARANCIONE', 'COLOMBO Roberto, 58 M', 'Dolore toracico dalle 09:40', 'PA 160/94  FC 96  SpO2 97%', 'FR 20  NRS 8/10', 'ECG: non eseguito', 'Allergie: nega'] },
+    leave: { en: "Okay, he's all yours. I'm back at triage if you need me.", it: 'Ok, te lo affido. Se hai bisogno sono al triage.' },
+    questions: [
+      { id: 'c_onset', q: { en: 'When exactly did the pain start?', it: 'A che ora è iniziato il dolore?' }, a: { en: 'At twenty to ten, carrying the shopping up the stairs. So about fifty minutes ago, and it hasn\'t let up at all.', it: 'Alle dieci meno venti, mentre portava la spesa su per le scale. Quindi circa cinquanta minuti fa, e non è mai passato.' } },
+      { id: 'c_given', q: { en: 'Has he had anything yet?', it: 'Ha già fatto qualche farmaco?' }, a: { en: 'Nothing. No aspirin, no GTN. I wanted the ECG first, but triage is full.', it: 'Niente. Né aspirina né nitrato. Volevo fare prima l\'ECG, ma il triage è pieno.' } },
+      { id: 'c_allergy', q: { en: 'Any allergies?', it: 'Allergie?' }, a: { en: 'He told me none. Check his wristband with him, though.', it: 'Mi ha detto di no. Però ricontrolla il braccialetto con lui.' } },
+      { id: 'c_family', q: { en: 'Is anyone with him?', it: 'C\'è qualcuno con lui?' }, a: { en: 'His wife Anna drove him in. She\'s in the waiting room, very worried. He keeps asking if he\'s going to die.', it: 'L\'ha accompagnato la moglie, Anna. È in sala d\'attesa, molto preoccupata. Lui continua a chiedere se sta morendo.' } },
+      { id: 'c_readback', q: { en: 'Read back: Roberto, 58, chest pain for 50 minutes, code 2, no ECG, no medicines. ECG now.', it: 'Ripeto: Roberto, 58 anni, dolore da 50 minuti, codice 2, niente ECG né farmaci. ECG subito.' }, a: { en: 'Exactly. Thanks.', it: 'Esatto. Grazie.' } },
+    ],
+  },
+  // The cath lab nurse who walks in to take the patient, and listens to the learner's handover.
+  receiver: {
+    avatar: 'Male_Adult_12', scrubs: '#3d8a6b',
+    name: { en: 'Marco', it: 'Marco' }, role: { en: 'Cath lab nurse', it: 'Infermiere di emodinamica' },
+    voice: { gender: 'male', rate: 1.0, pitch: 0.95 },
+    badge: { en: ['MARCO', 'Cath lab nurse'], it: ['MARCO', 'Inf. emodinamica'] },
+    greet: { en: "Hi, we're from the cath lab. Can you hand Roberto over to us?", it: "Ciao, siamo dell'emodinamica. Ci passi le consegne su Roberto?" },
   },
   handover: {
-    from: { en: 'Streaming nurse', it: 'Infermiere di triage' },
-    S: { en: '{name}, 58, walked in with central chest pain that started 45 minutes ago.', it: '{name}, 58 anni, arrivato con mezzi propri per dolore toracico centrale iniziato 45 minuti fa. Codice di triage 2 (arancione).' },
-    B: { en: 'Smoker, hypertension, raised cholesterol. His father had an MI at 55.', it: 'Fumatore, iperteso, ipercolesterolemia. Padre con infarto a 55 anni.' },
-    A: { en: "He's grey and sweaty, pain 8/10. No ECG done yet. Obs: HR 96, BP 160/94, SpO₂ 97% on air.", it: 'È grigio e sudato, dolore 8/10. ECG non ancora eseguito. FC 96, PA 160/94, SpO₂ 97% in aria.' },
-    R: { en: "He needs an ECG straight away. He's in Majors 7.", it: 'Serve subito un ECG. È nel box 7.' },
+    from: { en: 'Giulia, triage nurse (at the bedside)', it: 'Giulia, infermiera di triage (al letto)' },
+    S: { en: "Hi. This is {name}, 58. He's had crushing central chest pain since twenty to ten, about fifty minutes. His wife drove him in five minutes ago, and I've given him code 2, orange.", it: 'Ciao. Lui è {name}, 58 anni. Ha un dolore toracico oppressivo dalle dieci meno venti, circa cinquanta minuti. L\'ha accompagnato la moglie cinque minuti fa, gli ho dato codice 2, arancione.' },
+    B: { en: 'He smokes twenty a day, with high blood pressure and cholesterol. His father had a heart attack at fifty-five.', it: 'Fuma un pacchetto al giorno, è iperteso e ha il colesterolo alto. Il padre ha avuto un infarto a cinquantacinque anni.' },
+    A: { en: "He's grey and sweaty, pain eight out of ten into the left arm and jaw. Heart rate 96, BP 160 over 94, sats 97% on air. No ECG yet, and no medicines.", it: 'È grigio e sudato, dolore otto su dieci che va al braccio sinistro e alla mandibola. Frequenza 96, pressione 160 su 94, saturazione 97% in aria. Niente ECG e nessun farmaco.' },
+    R: { en: 'He needs a 12-lead ECG right now. He\'s yours in Box 7.', it: 'Gli serve subito un ECG a 12 derivazioni. Te lo lascio nel box 7.' },
   },
+  // Stages shown in the debrief "Journey" tab (times come from the session record).
+  journey: [
+    { id: 'arrival', label: { en: 'Arrival + triage handover', it: 'Arrivo + consegna dal triage' }, at: () => 0 },
+    { id: 'intro', label: { en: 'First contact', it: 'Primo contatto' }, at: (S) => S.first('introduce') ?? S.first('id_check') },
+    { id: 'ecg', label: { en: '12-lead ECG', it: 'ECG 12 derivazioni' }, at: (S) => S.flags.ecg12 ?? null, target: 300 },
+    { id: 'cathlab', label: { en: 'Cath lab activated', it: 'Emodinamica attivata' }, at: (S) => S.flags.ppciAt ?? null, target: 420 },
+    { id: 'aspirin', label: { en: 'Aspirin given', it: 'ASA somministrato' }, at: (S) => S.first('aspirin') },
+    { id: 'team', label: { en: 'Cath lab team at the bedside', it: 'Équipe di emodinamica al letto' }, at: (S) => S.flags.cathTeam ?? null },
+    { id: 'handover', label: { en: 'Handover + departure', it: 'Consegna + partenza' }, at: (S) => S.flags.departed ?? null },
+  ],
   baseline: { hr: 98, sbp: 158, dbp: 94, rr: 20, spo2: 97, temp: 36.8, glucose: 7.1, pef: 450, pain: 8, lactate: 1.8, st: 2.5 },
   drift: { pain: 0.08, hr: 0.6, sbp: 0.4 },
   o2: { nc: 1.5, nrb: 2 },
@@ -297,7 +339,7 @@ const stemi = {
     interp: { en: 'ST elevation 3–4 mm in V1–V4 with reciprocal ST depression in II, III and aVF: ANTERIOR STEMI (likely LAD occlusion).', it: 'Sopraslivellamento ST 3–4 mm in V1–V4 con sottoslivellamento speculare in II, III e aVF: STEMI ANTERIORE (probabile occlusione della discendente anteriore).' },
   },
   findings: {
-    look: { en: 'Grey, clammy and sweating. Right fist clenched over his sternum (Levine sign). Nauseated. Anxious but alert.', it: 'Grigio, sudato, cute fredda. Pugno destro stretto sullo sterno (segno di Levine). Nauseato. Ansioso ma vigile.' },
+    look: { en: 'Grey, clammy and sweating, beads of sweat on his forehead. Right fist pressed to his sternum (Levine sign). Swallowing, nauseated. Frightened but alert. Every so often a wave of pain makes him hold his breath and screw up his eyes.', it: 'Grigio, sudato, cute fredda, gocce di sudore sulla fronte. Pugno destro premuto sullo sterno (segno di Levine). Deglutisce spesso, nauseato. Spaventato ma vigile. A ondate il dolore gli fa trattenere il respiro e chiudere gli occhi.' },
     airway: { en: 'Airway patent: talking in full sentences.', it: 'Vie aeree pervie: parla in frasi complete.' },
     breathing: (S) => L(`RR ${S.r('rr')}/min. Chest clear, equal air entry. No crackles. SpO₂ ${S.r('spo2')}%${o2s(S)}.`, `FR ${S.r('rr')}/min. Torace libero, murmure vescicolare simmetrico. Nessun crepitio. SpO₂ ${S.r('spo2')}%${o2s(S)}.`),
     circulation: (S) => L(`HR ${S.r('hr')}, occasional irregular beats. BP ${S.r('sbp')}/${S.r('dbp')}. CRT 3 s, cool and sweaty. Heart sounds normal, no murmur. JVP not raised.`, `FC ${S.r('hr')}, con occasionali battiti irregolari. PA ${S.r('sbp')}/${S.r('dbp')}. Refill 3 s, cute fredda e sudata. Toni cardiaci normali, nessun soffio. Turgore giugulare assente.`),
@@ -307,14 +349,14 @@ const stemi = {
     vbg: () => L('VBG: pH 7.39, lactate 1.8, K⁺ 4.1, glucose 7.1. Troponin sent (lab).', 'EGA venosa: pH 7,39, lattati 1,8, K⁺ 4,1, glicemia 128 mg/dL. Troponina inviata al laboratorio.'),
   },
   answers: {
-    q_feel: { en: "It's like an elephant's sitting on my chest. I feel sick and clammy.", it: "È come se avessi un elefante sul petto. Ho la nausea e sono tutto sudato." },
-    q_onset: { en: 'About forty-five minutes ago. I was carrying the shopping in from the car.', it: 'Circa quarantacinque minuti fa. Stavo portando la spesa dalla macchina.' },
+    q_feel: { en: "It's like an elephant's sitting on my chest. I feel sick... and I'm soaking wet.", it: 'È come se avessi un elefante sul petto. Ho la nausea... e sono tutto bagnato.' },
+    q_onset: { en: 'Twenty to ten. I was carrying the shopping up the stairs.', it: 'Alle dieci meno venti. Stavo portando la spesa su per le scale.' },
     q_pain: { en: "Right in the middle, heavy and crushing. It's going into my left arm and my jaw. Nine out of ten. Nothing makes it better.", it: 'Proprio al centro, pesante, opprimente. Mi va al braccio sinistro e alla mandibola. Nove su dieci. Niente lo fa passare.' },
     q_history: { en: 'Blood pressure and cholesterol. I smoke about twenty a day. My dad had a heart attack at fifty-five.', it: 'Pressione alta e colesterolo. Fumo circa un pacchetto al giorno. Mio padre ha avuto un infarto a cinquantacinque anni.' },
     q_meds: { en: "Amlodipine and a statin. No, nothing like Viagra, if that's what you're asking.", it: 'Amlodipina e una statina. No, niente Viagra, se è questo che mi chiede.' },
     q_allergy: { en: 'None that I know of.', it: 'Nessuna, che io sappia.' },
     id: { en: '{name}, twenty-first of June, sixty-eight.', it: '{name}, ventuno giugno sessantotto.' },
-    reassure: { en: "Thanks... I'm scared it's my heart.", it: 'Grazie... ho paura che sia il cuore.' },
+    reassure: { en: "Thanks... Is my wife here? I'm scared it's my heart.", it: 'Grazie... Mia moglie è qui? Ho paura che sia il cuore.' },
   },
   meds: {
     aspirin: { indicated: true, apply(S) { S.phys.scaleDrift(['pain', 'hr'], 0.6); return L('Aspirin 300 mg chewed. Antiplatelet loading reduces mortality in ACS.', 'Acido acetilsalicilico 300 mg per os, masticato (ESC: 150–300 mg). L\'antiaggregazione riduce la mortalità nella SCA.'); } },
@@ -333,12 +375,44 @@ const stemi = {
   },
   escalation: {
     doctor(S) {
-      if (!S.first('ecg12')) return { text: L('ED doctor: "Chest pain? Get me a 12-lead ECG now, and show it to me as soon as it\'s done."', 'Medico di PS: "Dolore toracico? Fammi subito un ECG a 12 derivazioni e mostramelo appena è pronto."'), quality: 'partial' };
-      S.flags.prescribed = true; S.flags.ppci = true;
-      return { text: L('ED doctor (Dr Ahmed): "That\'s an anterior STEMI. I\'m calling the cath lab for primary PCI now. Aspirin 300 mg if not given, I\'ll prescribe ticagrelor and morphine. Pads on, keep him monitored, and get him ready to transfer."', 'Medico di PS (dott. Romano): "È uno STEMI anteriore. Attivo subito l\'emodinamica per la PCI primaria. ASA se non già dato, prescrivo ticagrelor ed eparina. Metti le piastre, monitoraggio continuo e preparalo al trasferimento."'), quality: 'good' };
+      if (!S.first('ecg12')) return { text: L('ED doctor (Dr Romano): "Chest pain? Get me a 12-lead ECG now, and show it to me as soon as it\'s done."', 'Medico di PS (dott. Romano): "Dolore toracico? Fammi subito un ECG a 12 derivazioni e mostramelo appena è pronto."'), quality: 'partial' };
+      S.flags.prescribed = true;
+      if (!S.flags.ppci) { S.flags.ppci = true; S.flags.ppciAt = S.t; }
+      return { text: L('ED doctor (Dr Romano): "That\'s an anterior STEMI. I\'m activating the cath lab for primary PCI now: the team will come down for him. Aspirin 300 mg if not given; I\'m giving ticagrelor and heparin. Pads on, keep him monitored, IV access, and get him ready to go."', 'Medico di PS (dott. Romano): "È uno STEMI anteriore. Attivo subito l\'emodinamica per la PCI primaria: scendono a prenderlo. ASA 300 mg se non già dato; somministro ticagrelor ed eparina. Metti le piastre, monitoraggio continuo, accesso venoso e preparalo alla partenza."'), quality: 'good' };
     },
-    nic: () => ({ text: L('Nurse in charge: "STEMI? I\'ll get the transfer monitor and a second nurse to go with him to the lab."', 'Coordinatore infermieristico: "STEMI? Porto il monitor da trasporto e un secondo infermiere per accompagnarlo in emodinamica."') }),
-    emergency: () => ({ text: L('Resus team attends: confirm STEMI, defib pads on, cath lab activated. Escalation was appropriate, but the key step is showing the ECG to the senior doctor immediately.', "Arriva il team d'emergenza: STEMI confermato, piastre applicate, emodinamica attivata. Attivazione appropriata, ma il passaggio chiave è mostrare subito l'ECG al medico.") }),
+    nic: () => ({ text: L('Nurse coordinator: "STEMI? I\'ll bring the transport monitor and let his wife know where he\'s going."', 'Coordinatore infermieristico: "STEMI? Porto il monitor da trasporto e avviso la moglie di dove lo portiamo."') }),
+    emergency: (S) => { if (S.first('ecg12') && !S.flags.ppci) { S.flags.ppci = true; S.flags.ppciAt = S.t; } return { text: L('Emergency team attends: STEMI confirmed, pads on, cath lab activated. Appropriate, but the key step is showing the ECG to the ED doctor straight away.', "Arriva il team d'emergenza: STEMI confermato, piastre applicate, emodinamica attivata. Corretto, ma il passaggio chiave è mostrare subito l'ECG al medico.") }; },
+  },
+  // The nurse's handover to the cath lab team: which facts were passed on.
+  cathHandover(S) {
+    const f = S.flags, last = S.obsRecords[S.obsRecords.length - 1];
+    const has = {
+      onset: f.asked.q_onset != null || f.colleagueAsked?.c_onset != null,
+      ecg: f.ecg12 != null,
+      aspirin: S.first('aspirin') != null,
+      allergy: !!f.allergyKnown,
+      obs: !!last || f.monitor,
+      access: !!f.iv,
+      pads: !!f.pads,
+    };
+    const parts = [];
+    parts.push(L(`Situation: ${S.pname()}, 58, anterior STEMI${has.onset ? ', pain since 09:40' : ''}.`, `Situazione: ${S.pname()}, 58 anni, STEMI anteriore${has.onset ? ', dolore dalle 09:40' : ''}.`));
+    parts.push(L(`Background: ${f.asked.q_history != null ? 'smoker, hypertension, high cholesterol, father MI at 55. ' : ''}${has.allergy ? 'No known allergies.' : ''}`, `Background: ${f.asked.q_history != null ? 'fumatore, iperteso, ipercolesterolemia, padre con infarto a 55 anni. ' : ''}${has.allergy ? 'Nessuna allergia nota.' : ''}`));
+    const given = ['aspirin', 'gtn', 'morphine'].filter((m) => S.first(m) != null).map((m) => L({ aspirin: 'aspirin 300 mg', gtn: 'GTN', morphine: 'morphine' }[m], { aspirin: 'ASA 300 mg', gtn: 'nitroglicerina', morphine: 'morfina' }[m]));
+    parts.push(L(`Assessment: ${has.ecg ? `ECG at ${fmtT(f.ecg12)}. ` : ''}${last ? `BP ${last.sbp}/${last.dbp}, HR ${last.hr}, SpO₂ ${last.spo2}%. ` : f.monitor ? `HR ${S.r('hr')}, SpO₂ ${S.r('spo2')}%. ` : ''}${f.nsvt ? 'One run of NSVT. ' : ''}Given: ${given.length ? given.join(', ') : 'nothing'}${has.access ? '; IV in' : ''}${has.pads ? '; pads on' : ''}.`,
+      `Valutazione: ${has.ecg ? `ECG alle ${fmtT(f.ecg12)}. ` : ''}${last ? `PA ${last.sbp}/${last.dbp}, FC ${last.hr}, SpO₂ ${last.spo2}%. ` : f.monitor ? `FC ${S.r('hr')}, SpO₂ ${S.r('spo2')}%. ` : ''}${f.nsvt ? 'Un episodio di TV non sostenuta. ' : ''}Somministrati: ${given.length ? given.join(', ') : 'nessun farmaco'}${has.access ? '; accesso venoso' : ''}${has.pads ? '; piastre applicate' : ''}.`));
+    parts.push(L(`Recommendation: ready for primary PCI.${f.colleagueAsked?.c_family != null ? ' His wife Anna is in the waiting room.' : ''}`, `Richiesta: pronto per la PCI primaria.${f.colleagueAsked?.c_family != null ? ' La moglie Anna è in sala d\'attesa.' : ''}`));
+    const missing = [];
+    if (!has.onset) missing.push(L('What time did the pain start?', 'A che ora è iniziato il dolore?'));
+    if (!has.allergy) missing.push(L('Any allergies? We\'re about to give contrast.', 'Allergie? Stiamo per usare il mezzo di contrasto.'));
+    if (!has.aspirin) missing.push(L('Has he had aspirin?', 'Ha fatto l\'ASA?'));
+    if (!has.access) missing.push(L('No IV access yet? We need one now.', 'Non ha ancora un accesso venoso? Ci serve subito.'));
+    if (!has.pads) missing.push(L('Pads on for the transfer, please.', 'Mettiamo le piastre per il trasferimento.'));
+    const quality = missing.length === 0 ? 'good' : missing.length <= 2 ? 'partial' : 'poor';
+    const reply = quality === 'good'
+      ? L('Cath lab nurse (Marco): "Clear and complete, thanks. We\'ll take him from here."', 'Infermiere di emodinamica (Marco): "Chiaro e completo, grazie. Da qui lo prendiamo noi."')
+      : L(`Cath lab nurse (Marco): "Thanks. ${missing.join(' ')}"`, `Infermiere di emodinamica (Marco): "Grazie. ${missing.join(' ')}"`);
+    return { text: parts.join(' '), reply, quality, missing: missing.length };
   },
   script(S) {
     if (S.t > 30 && !S.flags.nausea) { S.flags.nausea = true; S.say(L('I think I might be sick...', 'Mi sa che vomito...')); }
@@ -346,30 +420,46 @@ const stemi = {
       S.flags.nsvt = true; S.flags.ectopy = 0.35;
       S.event(L(`Monitor: run of non-sustained VT (6 beats), then back to sinus with frequent ectopics. ${S.fname()} feels faint.`, `Monitor: tachicardia ventricolare non sostenuta (6 battiti), poi ritmo sinusale con frequenti extrasistoli. ${S.fname()} si sente svenire.`), 'warn');
     }
+    // the cath lab team comes down about 4 minutes (simulated) after activation
+    if (S.flags.ppciAt != null && S.flags.cathTeam == null && S.t > S.flags.ppciAt + 240) {
+      S.flags.cathTeam = S.t;
+      S.event(L('The cath lab team is here: nurse Marco and Dr Rinaldi (interventional cardiologist), with a transport monitor. They are waiting for your handover (Escalate → Hand over to the cath lab).', "È arrivata l'équipe di emodinamica: l'infermiere Marco e il dott. Rinaldi (emodinamista), con il monitor da trasporto. Aspettano la tua consegna (Attiva → Consegna all'emodinamica)."), 'event');
+      // Marco walks in and greets the nurse (the app speaks the greeting when he reaches the bedside)
+      S._push('staff', `${tx(stemi.receiver.name)}: "${tx(stemi.receiver.greet)}"`);
+      S.cue('receiverArrives');
+    }
+    if (S.flags.cathTeam != null && S.flags.departed == null && S.opts.coach && !S.hinted.cathHandover && S.t > S.flags.cathTeam + 90) {
+      S.hinted.cathHandover = true;
+      S._push('coach', L('Coach: hand over to the cath lab team now (SBAR: onset time, ECG, medicines given, allergies, last obs). Every minute counts.', "Coach: fai subito la consegna all'emodinamica (SBAR: ora d'inizio, ECG, farmaci dati, allergie, ultimi parametri). Ogni minuto conta."));
+    }
+    if (S.flags.departed != null && S.t > S.flags.departed + 8) S.end('transfer');
   },
   signs(S, v) {
-    return { posture: 'chest', pain: clamp01(v.pain / 9), distress: 0.15, anxiety: 0.45, drowsy: 0, cyanosis: 0, pallor: 0.55, sweat: 0.85, obstructive: 0, wheeze: 0, ectopy: S.flags.ectopy || 0.08 };
+    return { posture: 'chest', pain: clamp01(v.pain / 9), painWaves: clamp01((v.pain - 3) / 6), nausea: S.flags.ppci ? 0.3 : 0.6, distress: 0.15, anxiety: 0.5, drowsy: 0, cyanosis: 0, pallor: 0.75, sweat: 0.9, obstructive: 0, wheeze: 0, ectopy: S.flags.ectopy || 0.08 };
   },
   expected: [
+    { id: 'handover_in', domain: 'Communication', weight: 4, by: 9999, check: (S) => (S.flags.colleagueQs ? 0 : null), label: { en: 'Took the triage handover actively (asked, clarified or read back)', it: 'Consegna dal triage ricevuta in modo attivo (domande, chiarimenti, ripetizione)' }, why: { en: 'Handovers are where information gets lost. Asking about onset time, medicines given and allergies, and reading back, closes the gaps before the triage nurse leaves.', it: "Nelle consegne si perdono informazioni. Chiedere ora d'inizio, farmaci già dati e allergie, e ripetere, chiude le lacune prima che l'infermiera di triage se ne vada." } },
     { id: 'hygiene', domain: 'Safety', weight: 3, by: 120, check: first('hygiene'), label: { en: 'Hand hygiene / PPE', it: 'Igiene delle mani / DPI' }, why: { en: 'Infection prevention.', it: 'Prevenzione delle infezioni.' } },
     { id: 'introduce', domain: 'Communication', weight: 3, by: 180, check: firstOf('introduce', 'id_check'), label: { en: 'Introduced self, confirmed identity', it: 'Presentazione e identificazione del paziente' }, why: { en: 'Positive identification.', it: 'Identificazione corretta.' } },
-    { id: 'ecg', domain: 'Assessment', weight: 16, critical: true, by: 300, check: first('ecg12'), label: { en: '12-lead ECG within 10 minutes of arrival', it: 'ECG a 12 derivazioni entro 10 minuti' }, why: { en: 'NICE/ESC: record and interpret a 12-lead ECG within 10 minutes of first contact for chest pain.', it: 'ESC: ECG a 12 derivazioni registrato e interpretato entro 10 minuti dal primo contatto.' } },
-    { id: 'escalate', domain: 'Escalation', weight: 14, critical: true, by: 420, check: (S) => after('call_doctor', 'ecg12')(S) ?? after('call_2222', 'ecg12')(S), label: { en: 'ECG shown / STEMI escalated to doctor', it: 'ECG mostrato al medico / STEMI attivato' }, why: { en: 'STEMI is time-critical ("time is muscle"). Immediate senior review activates primary PCI.', it: 'Lo STEMI è tempo-dipendente: la valutazione immediata attiva la PCI primaria.' } },
+    { id: 'ecg', domain: 'Assessment', weight: 16, critical: true, by: 300, check: first('ecg12'), label: { en: '12-lead ECG within 10 minutes of arrival', it: 'ECG a 12 derivazioni entro 10 minuti dall\'arrivo' }, why: { en: 'ESC: record and interpret a 12-lead ECG within 10 minutes of first contact. He arrived 5 minutes before the handover, so you had 5 minutes left.', it: 'ESC: ECG a 12 derivazioni registrato e interpretato entro 10 minuti dal primo contatto. Era arrivato 5 minuti prima della consegna: ne restavano 5.' } },
+    { id: 'escalate', domain: 'Escalation', weight: 14, critical: true, by: 420, check: (S) => after('call_doctor', 'ecg12')(S) ?? after('call_2222', 'ecg12')(S), label: { en: 'ECG shown / STEMI escalated: cath lab activated', it: 'ECG mostrato al medico / STEMI attivato: emodinamica' }, why: { en: 'STEMI is time-critical ("time is muscle"). Immediate senior review activates primary PCI.', it: 'Lo STEMI è tempo-dipendente: la valutazione immediata attiva la PCI primaria.' } },
     { id: 'aspirin', domain: 'Treatment', weight: 10, critical: true, by: 480, check: first('aspirin'), label: { en: 'Aspirin 300 mg given', it: 'Acido acetilsalicilico somministrato' }, why: { en: 'Loading dose of aspirin unless contraindicated (check allergy and bleeding risk).', it: 'Dose di carico di ASA salvo controindicazioni (allergia, rischio emorragico).' } },
-    { id: 'allergy', domain: 'Safety', weight: 5, by: 9999, check: (S) => { const a = S.allergyTime(); const m = S.firstMedTime(); return a != null && (m == null || a < m) ? a : null; }, label: { en: 'Allergies checked before medicines', it: 'Allergie verificate prima dei farmaci' }, why: { en: 'Medication safety.', it: 'Sicurezza nella somministrazione dei farmaci.' } },
+    { id: 'allergy', domain: 'Safety', weight: 5, by: 9999, check: (S) => { const a = S.allergyTime(); const m = S.firstMedTime(); return a != null && (m == null || a < m) ? a : null; }, label: { en: 'Allergies checked with the patient before medicines', it: 'Allergie verificate con il paziente prima dei farmaci' }, why: { en: 'Medication safety: the triage note says "denies", but confirm with the patient and the wristband yourself.', it: 'Sicurezza: la scheda di triage dice "nega", ma va verificato con il paziente e il braccialetto.' } },
     { id: 'monitor', domain: 'Assessment', weight: 6, by: 180, check: first('monitor'), label: { en: 'Continuous cardiac monitoring', it: 'Monitoraggio ECG continuo' }, why: { en: 'Arrhythmia (VF/VT) risk is highest in the first hours of STEMI.', it: 'Il rischio di aritmie (FV/TV) è massimo nelle prime ore dello STEMI.' } },
-    { id: 'pads', domain: 'Safety', weight: 5, by: 720, check: first('pads'), label: { en: 'Defibrillator pads applied', it: 'Piastre del defibrillatore applicate' }, why: { en: 'High arrhythmia risk. Pads are best placed before transfer to the cath lab.', it: 'Alto rischio di aritmie: meglio applicarle prima del trasferimento.' } },
-    { id: 'gtn', domain: 'Treatment', weight: 5, by: 600, check: first('gtn'), label: { en: 'GTN for ongoing pain (SBP > 90)', it: 'Nitrato per il dolore persistente (PAS > 90)' }, why: { en: 'Sublingual nitrate relieves ischaemic pain. Check BP and PDE-5 inhibitor use first.', it: 'Il nitrato sublinguale allevia il dolore ischemico: verifica prima PA e uso di inibitori PDE-5.' } },
-    { id: 'iv', domain: 'Treatment', weight: 6, by: 480, check: first('iv'), label: { en: 'IV access + bloods incl. troponin', it: 'Accesso venoso + prelievi con troponina' }, why: { en: 'Needed for analgesia, antiplatelets/anticoagulation and baseline troponin.', it: 'Serve per analgesia, antitrombotici e troponina basale.' } },
-    { id: 'pain', domain: 'Assessment', weight: 4, by: 600, check: (S) => S.times('q_pain')[0] ?? null, label: { en: 'Pain assessed and reassessed', it: 'Dolore valutato e rivalutato' }, why: { en: 'Pain score guides analgesia and ongoing ischaemia.', it: 'Il punteggio del dolore guida l\'analgesia e indica ischemia in corso.' } },
+    { id: 'iv', domain: 'Treatment', weight: 6, by: 480, check: first('iv'), label: { en: 'IV access + bloods incl. troponin', it: 'Accesso venoso + prelievi con troponina' }, why: { en: 'Needed for analgesia, antithrombotics (heparin) and baseline troponin; the cath lab needs it on arrival.', it: 'Serve per analgesia, antitrombotici (eparina) e troponina basale; in emodinamica serve all\'arrivo.' } },
+    { id: 'pads', domain: 'Safety', weight: 5, by: 720, check: first('pads'), label: { en: 'Defibrillator pads applied before transfer', it: 'Piastre del defibrillatore applicate prima del trasferimento' }, why: { en: 'High arrhythmia risk. Pads are best placed before transfer to the cath lab.', it: 'Alto rischio di aritmie: meglio applicarle prima del trasferimento.' } },
+    { id: 'gtn', domain: 'Treatment', weight: 4, by: 600, check: first('gtn'), label: { en: 'GTN for ongoing pain (SBP > 90)', it: 'Nitrato per il dolore persistente (PAS > 90)' }, why: { en: 'Sublingual nitrate relieves ischaemic pain. Check BP and PDE-5 inhibitor use first.', it: 'Il nitrato sublinguale allevia il dolore ischemico: verifica prima PA e uso di inibitori PDE-5.' } },
+    { id: 'pain', domain: 'Assessment', weight: 3, by: 600, check: (S) => S.times('q_pain')[0] ?? null, label: { en: 'Pain assessed and reassessed', it: 'Dolore valutato e rivalutato' }, why: { en: 'Pain score guides analgesia and shows ongoing ischaemia.', it: 'Il punteggio del dolore guida l\'analgesia e indica ischemia in corso.' } },
     { id: 'news2', domain: 'Assessment', weight: 3, by: 600, check: (S) => S.newsCorrect(), label: { en: 'NEWS2 recorded (and recognised as falsely reassuring)', it: 'NEWS2 registrato (e riconosciuto come falsamente rassicurante)' }, why: { en: 'NEWS2 is low despite a STEMI: track-and-trigger scores do not replace clinical judgement and the ECG.', it: 'Il NEWS2 è basso nonostante lo STEMI: i punteggi non sostituiscono il giudizio clinico e l\'ECG.' } },
+    { id: 'cath_handover', domain: 'Communication', weight: 10, critical: true, by: 9999, check: (S) => S.first('handover_cath'), label: { en: 'Handed over to the cath lab team (SBAR)', it: "Consegna all'équipe di emodinamica (SBAR)" }, why: { en: 'The patient leaves only when the receiving team has the full picture. A delayed or incomplete handover delays reperfusion.', it: "Il paziente parte solo quando l'équipe ricevente ha il quadro completo. Una consegna lenta o incompleta ritarda la riperfusione." } },
+    { id: 'cath_handover_q', domain: 'Communication', weight: 6, by: 9999, check: (S) => (S.flags.cathHandoverQuality === 'good' ? S.first('handover_cath') : null), label: { en: 'Handover complete: onset time, ECG, medicines, allergies, access, pads', it: "Consegna completa: ora d'inizio, ECG, farmaci, allergie, accesso, piastre" }, why: { en: 'The cath lab team needs the time of onset, the ECG, antithrombotics given, allergies (contrast), IV access and pads, without having to ask.', it: "L'emodinamica deve sapere ora d'inizio, ECG, antitrombotici dati, allergie (mezzo di contrasto), accesso venoso e piastre, senza doverli chiedere." } },
   ],
   avoid: [
-    { id: 'o2', weight: 4, check: (S) => S.flags.o2Unneeded, label: { en: 'Gave oxygen with SpO₂ ≥ 94% (not indicated)', it: 'Ossigeno con SpO₂ ≥ 90% (non indicato, ESC)' } },
+    { id: 'o2', weight: 4, check: (S) => S.flags.o2Unneeded, label: { en: 'Gave oxygen with SpO₂ ≥ 90% (not indicated, ESC)', it: 'Ossigeno con SpO₂ ≥ 90% (non indicato, ESC)' } },
   ],
   reflection: {
-    en: ['How long after arrival did you record the ECG? What delayed it, if anything?', "NEWS2 was low. Why didn't that reassure you?", 'What checks did you make before giving GTN?', 'Why is routine oxygen not recommended in ACS with normal saturations?'],
-    it: ["Dopo quanto tempo dall'arrivo hai eseguito l'ECG? Che cosa lo ha ritardato?", 'Il NEWS2 era basso. Perché non ti ha rassicurato?', 'Quali controlli hai fatto prima di somministrare la nitroglicerina?', "Perché l'ossigeno di routine non è raccomandato nella SCA con saturazione normale?"],
+    en: ['What did you ask Giulia before she went back to triage? What would you have missed if you had not asked?', 'How long after arrival did you record the ECG? What delayed it, if anything?', 'What checks did you make before giving GTN?', 'Listen back to your handover to the cath lab: what did Marco have to ask you for?'],
+    it: ["Che cosa hai chiesto a Giulia prima che tornasse al triage? Che cosa ti sarebbe sfuggito senza domandare?", "Dopo quanto tempo dall'arrivo hai eseguito l'ECG? Che cosa lo ha ritardato?", 'Quali controlli hai fatto prima di somministrare la nitroglicerina?', "Ripensa alla tua consegna all'emodinamica: che cosa ha dovuto chiederti Marco?"],
   },
 };
 
@@ -491,5 +581,5 @@ const anaphylaxis = {
   },
 };
 
-export const SCENARIOS = [asthma, sepsis, stemi, anaphylaxis];
+export const SCENARIOS = [stemi, asthma, sepsis, anaphylaxis];
 export const SCENARIO = Object.fromEntries(SCENARIOS.map((s) => [s.id, s]));

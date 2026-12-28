@@ -4,7 +4,7 @@ export default {
   'landing.badge': 'WEBXR · META QUEST',
   'landing.title': 'ED Nurse VR Simulator',
   'landing.sub': 'A virtual Majors cubicle with a seated, deteriorating patient. Assess A to E, treat, escalate with SBAR, then review an objective debrief.',
-  'landing.li1': '4 scenarios: acute severe asthma, sepsis, STEMI chest pain, anaphylaxis',
+  'landing.li1': 'Featured: a severe heart attack followed from the triage handover to the cath lab (Cuneo ED). Also asthma, sepsis and anaphylaxis',
   'landing.li2': 'Live bedside monitor, NEWS2, 12-lead ECG, medicine safety checks',
   'landing.li3': 'Controllers or hand tracking: point and pull the trigger (or pinch) to select',
   'landing.desktop': 'Desktop preview',
@@ -92,7 +92,7 @@ export default {
   's.fb': 'Fluid balance chart started.',
   's.posAnaph': 'Kept sitting up because breathing is the main problem. If she becomes faint or hypotensive, lie her flat with legs raised. Never let her stand or walk.',
   's.pos': 'Sat upright and supported with pillows in a position of comfort.',
-  's.o2Unneeded': 'Oxygen started with SpO₂ ≥ 94%: not indicated in ACS (BTS/NICE). Unnecessary O₂ may be harmful.',
+  's.o2Unneeded': 'Oxygen started with normal saturations: not indicated in ACS unless SpO₂ < 90% (ESC 2023). Unnecessary O₂ may be harmful.',
   's.o2nc': 'Oxygen via nasal cannula at 3 L/min. Titrate to target SpO₂.',
   's.o2nrb': 'Oxygen 15 L/min via non-rebreather mask: reservoir bag inflated before applying.',
   's.noO2': 'No oxygen in use.', 's.o2low': 'Oxygen removed with SpO₂ {v}%: below target.', 's.o2off': 'Oxygen weaned to room air. Recheck SpO₂ in 5 minutes.',
@@ -150,4 +150,10 @@ export default {
   'ai.error': 'Voice connection failed: {e}', 'ai.code': 'Access code for the talking patient', 'ai.badCode': 'Access code not accepted', 'ai.mic': 'Microphone blocked: allow it for this site in the browser settings',
   'ai.you': 'You', 'ai.tapTalk': 'Tap to talk', 'ai.tapSend': 'Tap to send',
   'ai.send': 'Send', 'ai.listeningTap': 'Listening… tap Send when done',
+  // bedside colleague (triage handover) and patient journey
+  'brief.ask': 'Ask {name}', 'brief.askSub': 'before she goes back to triage', 'brief.repeat': '↻ Repeat', 'brief.objectivesBtn': '🎯 Objectives', 'brief.askBtn': '← Ask {name}',
+  'why.cathTeam': 'Cath lab team not here yet', 'why.departed': 'Already handed over',
+  's.departed': '{first} leaves for the cath lab with the team. Your part of his journey is complete.',
+  'out.transfer': 'Handed over to the cath lab',
+  'deb.journey': 'Journey', 'deb.journeyTitle': "The patient's journey", 'deb.notReached': 'not reached', 'deb.target': 'target {t}',
 };

@@ -49,7 +49,7 @@ const STR = {
       emptyT: 'No results yet', emptyD: 'Load attempts from the Data tab: connect the Google Sheet, import a file, or try the demo cohort.', goData: 'Go to Data',
       noMatch: 'No attempts match these filters.',
     },
-    outKeys: { improving: 'Improving', unchanged: 'Unchanged', deteriorating: 'Deteriorating', peri: 'Peri-arrest' },
+    outKeys: { transfer: 'Handed over to the cath lab', improving: 'Improving', unchanged: 'Unchanged', deteriorating: 'Deteriorating', peri: 'Peri-arrest' },
   },
   it: {
     title: 'Pannello istruttore', openSim: 'Apri il simulatore',
@@ -93,7 +93,7 @@ const STR = {
       emptyT: 'Ancora nessun risultato', emptyD: 'Carica i tentativi dalla scheda Dati: collega il Foglio Google, importa un file o prova il gruppo dimostrativo.', goData: 'Vai a Dati',
       noMatch: 'Nessun tentativo corrisponde ai filtri.',
     },
-    outKeys: { improving: 'In miglioramento', unchanged: 'Invariato', deteriorating: 'In peggioramento', peri: 'Peri-arresto' },
+    outKeys: { transfer: "Consegnato all'emodinamica", improving: 'In miglioramento', unchanged: 'Invariato', deteriorating: 'In peggioramento', peri: 'Peri-arresto' },
   },
 };
 const L = () => STR[getLang()] || STR.en;
@@ -144,9 +144,9 @@ const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const dateFmt = (iso, withTime = true) => { const d = new Date(iso); if (isNaN(d)) return '—'; return d.toLocaleString(getLang() === 'it' ? 'it-IT' : 'en-GB', withTime ? { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: 'short', year: 'numeric' }); };
 const scTitle = (id) => (SCENARIO[id] ? tx(SCENARIO[id].title) : id);
 const outLabel = (o) => L().outKeys[o] || o || '—';
-const OUT_ORDER = ['improving', 'unchanged', 'deteriorating', 'peri'];
-const OUT_COLOR = { improving: 'var(--good)', unchanged: 'var(--warning)', deteriorating: 'var(--serious)', peri: 'var(--critical)' };
-const OUT_ICON = { improving: '↑', unchanged: '→', deteriorating: '↓', peri: '!' };
+const OUT_ORDER = ['transfer', 'improving', 'unchanged', 'deteriorating', 'peri'];
+const OUT_COLOR = { transfer: 'var(--good)', improving: 'var(--good)', unchanged: 'var(--warning)', deteriorating: 'var(--serious)', peri: 'var(--critical)' };
+const OUT_ICON = { transfer: '➜', improving: '↑', unchanged: '→', deteriorating: '↓', peri: '!' };
 
 // ---------------------------------------------------------------- tooltip
 const tip = document.getElementById('tip');
