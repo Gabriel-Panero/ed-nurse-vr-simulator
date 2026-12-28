@@ -321,21 +321,13 @@ export function buildEnvironment(scene, opts = {}) {
   refs.iv = iv;
   aoFloor(0.7, 0.7, 0.68, -0.95);
 
-  // ------------------------------------------------------------------ workstation on wheels (WOW)
-  const wow = new THREE.Group(); wow.position.set(-0.55, 0, 1.12); wow.rotation.y = deg(-150);
-  wow.add(cyl(0.025, 0.025, 0.95, M.alu, 0, 0.55, 0));
-  wow.add(box(0.5, 0.05, 0.4, M.plasticGrey, 0, 0.06, 0, { r: 0.02 }));
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) wow.add(cyl(0.025, 0.025, 0.03, M.rubber, sx * 0.21, 0.025, sz * 0.16).rotateZ(Math.PI / 2));
-  wow.add(box(0.52, 0.025, 0.36, M.plasticWhite, 0, 1.02, 0.05, { r: 0.008 }));           // work surface
-  wow.add(box(0.42, 0.012, 0.14, M.plasticDark, 0, 1.04, 0.12, { r: 0.004, cast: false })); // keyboard
-  wow.add(box(0.07, 0.012, 0.1, M.plasticDark, 0.27, 1.04, 0.12, { r: 0.004, cast: false }));
-  wow.add(box(0.06, 0.25, 0.06, M.plasticGrey, 0, 1.17, -0.08));
-  const wowScreen = new THREE.Group(); wowScreen.position.set(0, 1.36, -0.06); wowScreen.rotation.x = deg(-12);
-  wowScreen.add(box(0.67, 0.43, 0.04, M.plasticBlack, 0, 0, -0.022, { r: 0.01 }));
+  // ------------------------------------------------------------------ out-of-case panel anchor
+  // (no computer in the bay: the menu and the debrief float here, beside the spawn point)
+  const wow = new THREE.Group(); wow.name = 'panelStand';
+  const wowScreen = new THREE.Group(); wowScreen.position.set(0, 1.36, -0.06); wowScreen.rotation.x = deg(-8);
   wow.add(wowScreen);
   root.add(wow);
   refs.wow = { group: wow, screenAnchor: wowScreen };
-  aoFloor(0.8, 0.8, 0, 0, wow);
 
   // ------------------------------------------------------------------ corridor dressing
   // crash trolley
@@ -531,7 +523,22 @@ function buildKit(M) {
   bedCtl.add(cyl(0.003, 0.003, 0.25, dark, 0.0, 0.18, 0.0, { seg: 6 }));
   g.add(bedCtl);
 
-  return { group: g, ecg: { group: ecg, machine, screen: ecgScreen, defib, padsPack }, tray: { group: tro, aspirin, gtn, morphine, cannula, gluco }, phone, bedCtl };
+  // patient chart on a clipboard hooked over the foot of the trolley, facing the nurse
+  const chart = new THREE.Group(); chart.position.set(0.16, TROLLEY.seatTop - 0.14, TROLLEY.footZ + 0.03); chart.rotation.x = deg(-10);
+  chart.add(box(0.235, 0.32, 0.008, new THREE.MeshStandardMaterial({ color: '#6b4a2e', roughness: 0.55 }), 0, 0, 0, { r: 0.004 }));
+  const chartTex = (() => { const c = document.createElement('canvas'); c.width = 256; c.height = 340; const x = c.getContext('2d');
+    x.fillStyle = '#f7f6f1'; x.fillRect(0, 0, 256, 340); x.fillStyle = '#005eb8'; x.fillRect(0, 0, 256, 34);
+    x.fillStyle = '#ffffff'; x.font = 'bold 18px Arial'; x.fillText('PRONTO SOCCORSO', 14, 23);
+    x.strokeStyle = '#c9ccd2'; x.lineWidth = 1; for (let i = 0; i < 12; i++) { x.beginPath(); x.moveTo(14, 70 + i * 22); x.lineTo(242, 70 + i * 22); x.stroke(); }
+    x.fillStyle = '#3a4350'; for (let i = 0; i < 7; i++) x.fillRect(16, 60 + i * 22 * 1.4, 60 + ((i * 47) % 120), 4);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; })();
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.215, 0.285), new THREE.MeshStandardMaterial({ map: chartTex, roughness: 0.8 }));
+  sheet.position.set(0, -0.012, 0.0045); chart.add(sheet);
+  chart.add(box(0.09, 0.03, 0.016, M.chrome, 0, 0.15, 0.006, { r: 0.004 }));            // clip
+  chart.add(box(0.05, 0.05, 0.006, M.chrome, 0, 0.18, -0.01));                          // hook over the foot rail
+  g.add(chart);
+
+  return { group: g, ecg: { group: ecg, machine, screen: ecgScreen, defib, padsPack }, tray: { group: tro, aspirin, gtn, morphine, cannula, gluco }, phone, bedCtl, chart };
 }
 
 function buildIVStand(M) {

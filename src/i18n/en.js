@@ -166,7 +166,7 @@ export default {
   'w.monitor': 'Bedside monitor', 'w.ecg': 'ECG machine (12-lead)', 'w.viewEcg': 'Look at the ECG again', 'w.defib': 'Defibrillator',
   'w.give': 'Give: {x}', 'w.ivtray': 'Cannulation tray', 'w.oxygen': 'Wall oxygen', 'w.phone': 'Phone', 'w.gel': 'Hand gel',
   'w.bed': 'Bed control · {pos}', 'w.pos_sit': 'sitting up', 'w.pos_semi': 'semi-reclined 45°', 'w.pos_flat': 'lying flat',
-  'w.computer': 'Computer · patient record', 'w.status': 'Where am I? (time, position, last finding)', 'w.pause': 'Pause', 'w.resume': 'Resume',
+  'w.chart': 'Patient chart (time, position, pause, end)', 'w.status': 'Where am I? (time, position, last finding)', 'w.pause': 'Pause', 'w.resume': 'Resume',
   'w.end': 'End the case', 'w.endSub': 'Shows your debrief', 'w.statusText': '{t} since he arrived · {pos}. Last: {last}',
   'w.warning': 'Safety', 'w.event': 'What happens', 'w.putDown': 'Put it down',
   'env.phone': 'PHONE',

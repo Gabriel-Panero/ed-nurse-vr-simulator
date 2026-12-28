@@ -8,7 +8,7 @@ export const spawnYaw = Math.atan2(-(FACE.x - SPAWN.x), -(FACE.z - SPAWN.z));
 export const panelYaw = spawnYaw + 0.62;
 export const panelPos = SPAWN.clone().add(new THREE.Vector3(-Math.sin(panelYaw), 0, -Math.cos(panelYaw)).multiplyScalar(0.78)).setY(1.32);
 
-// The workstation on wheels carries the UI panel beside the spawn point.
+// The out-of-case panel (menu, debrief) floats beside the spawn point. There is no computer in the bay.
 export function placeWow(env) {
   env.wow.group.rotation.set(0, panelYaw, 0);
   env.wow.group.position.copy(panelPos).sub(new THREE.Vector3(0, 1.36, -0.06).applyAxisAngle(THREE.Object3D.DEFAULT_UP, panelYaw)).setY(0);

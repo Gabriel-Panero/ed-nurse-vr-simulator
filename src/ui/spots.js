@@ -68,7 +68,7 @@ export function buildSpots({ world, env, patient, colleague, receiver, app, act 
     choices: () => [choice('hygiene')] });
   spot({ id: 'bed', parent: K.bedCtl, size: [0.08, 0.2, 0.1], tagUp: 0.12, label: () => t('w.bed', { pos: S() ? t('w.pos_' + S().position) : '' }), visible: running,
     choices: () => ['pos_sit', 'pos_semi', 'pos_flat'].map((id) => choice(id)) });
-  spot({ id: 'computer', parent: env.wow.screenAnchor, size: [0.68, 0.44, 0.08], label: () => t('w.computer'), visible: running,
+  spot({ id: 'chart', parent: K.chart, size: [0.26, 0.34, 0.06], tagUp: 0.24, label: () => t('w.chart'), visible: running,
     choices: () => [
       { id: 'status', label: t('w.status'), onClick: () => act.statusCard() },
       { id: 'pause', label: S() && S().running ? t('w.pause') : t('w.resume'), onClick: () => act.pause() },

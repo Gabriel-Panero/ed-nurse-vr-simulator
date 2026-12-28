@@ -20,6 +20,7 @@ import { WorldUI } from './ui/world.js';
 import { buildSpots } from './ui/spots.js';
 import { Input } from './xr/input.js';
 import { Palpation } from './patient/palpation.js';
+import { PatientMind } from './patient/mind.js';
 import { RealtimePatient } from './ai/realtime.js';
 import { personaInstructions, detectIntents, voiceFor, SPEED } from './ai/persona.js';
 import { SCENARIOS, SCENARIO } from './sim/scenarios.js';
@@ -82,6 +83,28 @@ audio.attachMonitor(env.monitor.group);
 audio.attachWall(env.flowmeter.group);
 const monitor = new PatientMonitor(env.monitor.screen, audio, { fps: LOW ? 15 : 24 });
 const patient = new Patient(scene, { low: LOW });
+// the patient's behaviour AI: attention, self-touch, comfort moves, unprompted speech, gestures
+const mind = new PatientMind(patient);
+mind.onSay = (key, text) => { const S = app.session; if (S && S.running && !S.ended) S.say(text, 'patient', 'mind_' + key); };
+const DOOR = new THREE.Vector3(0.15, 1.5, 2.8);
+const mindCtx = (() => {
+  const cam = new THREE.Vector3(), dir = new THREE.Vector3(), mon = new THREE.Vector3(), h1 = new THREE.Vector3(), h2 = new THREE.Vector3();
+  return (S) => {
+    camera.getWorldPosition(cam); camera.getWorldDirection(dir); env.monitor.screen.getWorldPosition(mon);
+    const aiBusy = !!(app.ai && ['thinking', 'speaking', 'listening'].includes(app.ai.state));
+    return {
+      session: S, running: app.state === 'running' && S.running, briefing: app.state === 'briefing',
+      cam, camDir: dir, monitorPos: mon, doorPos: DOOR,
+      speakers: [
+        { id: 'giulia', visible: colleague.visible, speaking: colleague.isSpeaking, walking: colleague.state === 'walking', head: colleague.headWorldPosition(h1) },
+        { id: 'marco', visible: receiver.visible, speaking: receiver.isSpeaking, walking: receiver.state === 'walking', head: receiver.headWorldPosition(h2) },
+      ],
+      alarm: monitor.alarm && !(S.t < (monitor.silencedUntil || 0)) ? monitor.alarm.level : null,
+      aiListening: !!(app.ai && app.ai.state === 'listening'),
+      canSpeak: !app.modal && !aiBusy && !colleague.isSpeaking && !receiver.isSpeaking && !patient.speakingNow && !(speech.synth && speech.synth.speaking),
+    };
+  };
+})();
 const mouthAnchor = new THREE.Object3D(); scene.add(mouthAnchor); audio.attachPatient(mouthAnchor);
 patient.onCough = () => audio.cough();
 // the triage nurse who brings the patient in and hands over at the bedside (scenarios with sc.colleague)
@@ -98,8 +121,7 @@ let talkToken = 0, subtitleOn = 'patient';
 const voices = new VoiceBank(audio); voices.load();
 
 // During the case the nurse starts at the foot of the trolley, facing the patient, with the
-// colleague on his right and the equipment on the left; the workstation stays out of the way
-// (SPAWN itself stays: the baked room places the workstation from it).
+// colleague on his right and the equipment on the left.
 const CASE_SPAWN = new THREE.Vector3(-0.3, 0, 1.22);
 const CASE_YAW = Math.atan2(-(0.05 - CASE_SPAWN.x), -(-0.6 - CASE_SPAWN.z));
 function respawn() {
@@ -107,13 +129,11 @@ function respawn() {
   rig.position.copy(inCase ? CASE_SPAWN : SPAWN);
   rig.rotation.set(0, inCase ? CASE_YAW : spawnYaw + (renderer.xr.isPresenting ? 0 : 0.28), 0); if (input) { input.yaw = rig.rotation.y; input.pitch = -0.14; } }
 
-// ------------------------------------------------------------------ UI panel docked on the workstation-on-wheels
+// ------------------------------------------------------------------ UI panel (menu and debrief), floating beside the spawn point
 const panel = new Panel({ w: 1280, h: 800, worldWidth: 0.64 });
 const subtitle = new Subtitle(); scene.add(subtitle.mesh);
 // Panel size (menu setting): M = original, L = default (about a third larger), XL.
 const PANEL_SIZES = { M: 0.64, L: 0.86, XL: 1.04 };
-const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.64 + 0.026, 0.4 + 0.026, 0.016), new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.45, metalness: 0.1 }));
-bezel.position.z = -0.0095; bezel.userData.noBake = true; panel.mesh.add(bezel);
 let panelScale = 1;
 function setPanelSize(k) { panelScale = (PANEL_SIZES[k] || PANEL_SIZES.L) / 0.64; panel.mesh.scale.setScalar(panelScale); if (panel.mesh.parent === env.wow.screenAnchor) dockPanel(); }
 function dockPanel() {
@@ -122,41 +142,6 @@ function dockPanel() {
   panel.mesh.position.set(0, Math.max(0, 0.2 * panelScale - 0.2) + 0.01 * (panelScale - 1), 0.004); panel.mesh.rotation.set(0, 0, 0);
 }
 dockPanel();
-// The workstation computer during the case: just a locked screen, like a real ED computer
-// (no menus on it; the nurse uses the objects in the bay).
-const record = (() => {
-  const p = new Panel({ w: 1280, h: 800, worldWidth: 0.64 });
-  p.mesh.visible = false; env.wow.screenAnchor.add(p.mesh); p.mesh.position.set(0, 0, 0.005);
-  let timer = 0;
-  const COL = { finding: '#5cc8ff', event: '#ffd166', warn: '#f2a33a', coach: '#b48cff', nurse: '#9fb0c2', patient: '#8fd18f', staff: '#c9a7ff', info: '#9fb0c2' };
-  p.render = (ui) => {
-    const S = app.session; if (!S) return;
-    if (!app.recordOpen) {
-      ui.rect(0, 0, 1280, 800, { fill: '#0a1420', r: 0 });
-      const d = new Date();
-      ui.text(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, 640, 380, { size: 120, weight: '300', color: '#5d7389', align: 'center' });
-      ui.text(t('rec.locked'), 640, 450, { size: 30, color: '#3d5266', align: 'center' });
-      return;
-    }
-    ui.rect(0, 0, 1280, 800, { fill: '#0d1b2a', r: 0 });
-    ui.rect(0, 0, 1280, 96, { fill: '#005eb8', r: 0 });
-    ui.text(t('rec.title'), 36, 62, { size: 36, weight: 'bold', color: '#ffffff' });
-    ui.text(fmtClock(S.t), 1244, 64, { size: 44, weight: 'bold', color: '#ffffff', align: 'right' });
-    ui.text(`${S.pname()} · ${S.sc.patient.age} · ${S.sc.patient.dob} · ${S.sc.patient.hospNo}`, 36, 146, { size: 32, weight: '600' });
-    const f = S.flags, yes = (v) => (v ? t('rec.yes') : '—');
-    const facts = [[t('rec.position'), t('w.pos_' + S.position)], [t('rec.monitor'), yes(f.monitor)], [t('rec.ecg'), f.ecg12 != null ? fmtClock(f.ecg12) : '—'], [t('rec.iv'), yes(f.iv)], [t('rec.allergy'), f.allergyKnown ? t('rec.checked') : '—']];
-    facts.forEach(([k, v], i) => { const x = 36 + i * 248; ui.text(k, x, 196, { size: 22, color: '#9fb0c2' }); ui.text(v, x, 230, { size: 26, weight: '600', maxW: 236 }); });
-    ui.rect(36, 254, 1208, 2, { fill: '#2b3b4c', r: 1 });
-    ui.text(t('rec.notes'), 36, 296, { size: 24, weight: 'bold', color: '#5cc8ff' });
-    const rows = S.log.filter((e) => e.type !== 'info').slice(-10);
-    rows.forEach((e, i) => {
-      const y = 342 + i * 44;
-      ui.text(fmtClock(e.t), 36, y, { size: 22, color: '#9fb0c2' });
-      ui.text(e.text, 130, y, { size: 22, color: COL[e.type] || '#eef3f8', maxW: 1110 });
-    });
-  };
-  return { update(dt, on) { p.mesh.visible = on && !!app.session && !!app.recordOpen; if (!p.mesh.visible) return; timer -= dt; if (timer <= 0) { timer = 1; p.invalidate(); } p.draw(); } };
-})();
 function summonPanel() {
   const head = camera.getWorldPosition(new THREE.Vector3());
   const yaw = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
@@ -237,12 +222,12 @@ async function say(text, who, key) {
   if (who === 'patient' && app.settings.voice) {
     const clip = voices.find(lang, sc.id, key, S.opts.variant);
     if (clip) {
-      try { const r = await voices.play(clip, audio.voiceDest()); if (r) { patient.speakAudio(r.analyser, r.duration); subtitle.show(label, text, who, r.duration); return; } } catch (e) { /* fall back to TTS */ }
+      try { const r = await voices.play(clip, audio.voiceDest()); if (r) { patient.speakAudio(r.analyser, r.duration); mind.onSpeech(spoken, r.duration); subtitle.show(label, text, who, r.duration); return; } } catch (e) { /* fall back to TTS */ }
     }
   }
   const voice = who === 'patient' ? { ...sc.voice, lang } : { gender: /dott\.ssa|Patel|Okoye|Ferrari/.test(text) ? 'female' : 'male', rate: 1.05, pitch: 1, lang };
   const dur = app.settings.voice ? speech.speak(spoken, voice) : spoken.split(/\s+/).length / 2.6;
-  if (who === 'patient') patient.speak(spoken, dur);
+  if (who === 'patient') { patient.speak(spoken, dur); mind.onSpeech(spoken, dur); }
   subtitle.show(label, text, who, dur);
 }
 
@@ -260,7 +245,7 @@ function hooks() {
     onDevices: (d) => { patient.setDevices(d, env); audio.setOxygen(d.o2); renderer.shadowMap.needsUpdate = true; },
     onMonitor: (cmd) => { if (cmd === 'attach') monitor.attach(); if (cmd === 'nibp') { monitor.cycleNibp(); } if (cmd === 'silence') monitor.silence(app.session.t); },
     onAction: (id, phase, dur) => {
-      if (phase === 'start') patient.react(id, dur);
+      if (phase === 'start') { patient.react(id, dur); mind.onAction(id); }
       if (phase === 'start' && app.ai && app.ai.connected && ACTION[id] && ACTION[id].tab !== 'ask') app.ai.inform(`[${getLang() === 'it' ? "Azione dell'infermiere" : 'What the nurse is doing now'}: ${aLabel(ACTION[id])}]`);
     },
     onNewsQuiz: (obs) => {
@@ -323,6 +308,7 @@ function newSession(sc) {
   app.session = new Session(sc, hooks(), { coach: app.settings.coach, speed: app.settings.speed, variant: app.variant[sc.id] || 0, minutes: c.minutes, deadlines: c.deadlines, startPosition: params.get('pos') || c.startPosition });
   app.session.running = false;
   setBedTarget(app.session.position, true);
+  mind.reset();
 }
 function speakHandover(sc) {
   if (sc.colleague && colleague.visible) {
@@ -498,7 +484,7 @@ setTimeout(() => { app.speechAvailable = speech.available; panel.invalidate(); }
 window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 
 // ------------------------------------------------------------------ talking patient (optional, needs config.aiRelay)
-function aiPersona() { return app.session ? personaInstructions(app.session, patient, getLang()) : ''; }
+function aiPersona() { return app.session ? personaInstructions(app.session, patient, getLang(), mind.describe(getLang())) : ''; }
 function aiClose() { if (app.ai) { app.ai.close(); patient.endStream(); } }
 function aiEnsure() {
   if (!app.config.aiRelay || !app.session || app.state !== 'running') return;
@@ -513,13 +499,13 @@ function aiEnsure() {
       },
       onHeard: (text) => {
         const S = app.session; if (!S || S.ended) return;
-        S._push('nurse', text);
+        S._push('nurse', text); mind.onNurseSpeech();
         subtitle.show(t('ai.you'), text, 'nurse', 1.5);
         for (const id of detectIntents(text, getLang())) S.perform(id, { voice: true });
         panel.invalidate();
       },
-      onReplyDelta: (text) => { const S = app.session; if (S) subtitle.show(S.fname(), text, 'patient', 2.5); },
-      onReplyDone: (text, kind) => { const S = app.session; if (S && kind === 'free' && text) { S._push('patient', text); panel.invalidate(); } },
+      onReplyDelta: (text) => { const S = app.session; if (S) subtitle.show(S.fname(), text, 'patient', 2.5); mind.onSpeechDelta(text); },
+      onReplyDone: (text, kind) => { mind.onSpeechEnd(); const S = app.session; if (S && kind === 'free' && text) { S._push('patient', text); panel.invalidate(); } },
       onError: (m) => console.warn('[ai]', m),
       onAnalyser: (an) => patient.speakStream(an),
     });
@@ -581,6 +567,7 @@ function frame(time) {
   env.trolley.dynBack.rotation.x = THREE.MathUtils.degToRad(bed.angle);
   { const pl = env.trolley.dynBack.userData.pillow, k = THREE.MathUtils.clamp((bed.angle - 12) / 52, 0, 1); if (pl) { pl.scale.y = 0.62 + 0.38 * k; pl.position.y = 0.075 + 0.025 * k; } }
   patient.setBed(bed.angle);
+  if (S && patient.loaded && (app.state === 'briefing' || app.state === 'running')) { if (palp.active) mind.onTouch(dt); mind.update(dt, mindCtx(S)); }
   patient.update(dt, camera);
   if (colleague.visible) colleague.update(dt, camera, patient.loaded ? patient.b.Head.getWorldPosition(tmpV2) : null);
   if (receiver.visible) receiver.update(dt, camera, patient.loaded ? patient.b.Head.getWorldPosition(tmpV2) : null);
@@ -592,7 +579,6 @@ function frame(time) {
   if (wOn && app.modal && !app.modalSummoned) { app.modalSummoned = true; summonPanel(); } else if (!app.modal && app.modalSummoned) { app.modalSummoned = false; dockPanel(); }
   world.setBusy(S && S.busy && wOn ? { label: `${S.busy.label}…`, t0: S.busy.t0, dur: S.busy.dur, now: S.t, anchor: world.lastAnchor } : null);
   world.update(dt);
-  record.update(dt, wOn);
   talkHud.update();
   if (patient.loaded) { patient.headWorldPosition(tmpV); mouthAnchor.position.copy(tmpV).add(new THREE.Vector3(0, -0.14, 0.08)); }
   env.update(dt);
@@ -641,5 +627,5 @@ renderer.setAnimationLoop(frame);
 })();
 
 // test hooks for automated checks
-window.__app = app; window.__world = world; window.__bed = bed;
+window.__app = app; window.__world = world; window.__bed = bed; window.__mind = mind;
 window.__three = { renderer, scene, camera, rig, patient, colleague, receiver, env, monitor, input, THREE };

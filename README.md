@@ -5,7 +5,24 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
-**Version 5 (Cuneo MVP, current)** makes the case simpler to play and more lifelike:
+**Version 6 (Cuneo MVP, current)** makes Roberto behave like a person:
+* **A behaviour AI runs in the background on the headset** (`src/patient/mind.js`), with no internet needed. It perceives the bay:
+  * where you are and what you are looking at
+  * who is talking or walking in
+  * monitor alarms
+  * what has just been done to him
+
+  It keeps a small emotional state (fear, trust, relief, physical discomfort) driven by his physiology and by your care, and from these it chooses what he does on his own:
+  * **Attention:** he turns to whoever speaks, watches Marco walk in, follows your eyes to the monitor, looks down when worried, glances at the door, looks at his new cannula, and lets his eyes rest when lying back.
+  * **Body:** he wipes the sweat from his forehead, rubs his chest, tugs his collar, brings a hand to his mouth when nauseated, and grips the rail or the sheet when frightened or in pain. He reaches out for you when scared, adjusts the oxygen tubing, shifts on the mattress, draws a knee up, and changes where his hands rest.
+  * **Voice:** he speaks without being asked. He asks whether it is his heart, wants his wife told where he is, and asks about the beeping. He says he feels sweaty, asks for water, asks what the cath lab will do to him, says "I'm scared" and reaches for you, and thanks you when the pain eases. These lines appear in the case log.
+  * **Gestures while he talks:** nods and head shakes, a hand to the chest on "here", a glance at the door when he mentions his wife, and small beat gestures.
+
+  Behaviours are scored by how much his state calls for them, chosen with some randomness and given cooldowns, so no two runs look the same. With the optional AI voice, his body follows the AI's words as they stream in, and the AI is told how he feels so its tone matches.
+* **Arms that stay outside the body.** At load, the torso and thighs are measured from the avatar's own mesh, jacket included. The arm solver then picks the elbow position that keeps the upper arm and forearm out of the body and the mattress. Resting hands land on the surface of the thigh or belly or on the mattress, not inside them, and drift outwards if an arm still cannot clear. Hands rest where the bed position allows: top of the thigh, on the belly, or on the mattress beside the hip.
+* **No computer in the bay.** The workstation and its black screen are gone, and the lighting was rebaked without them. Status, pause and end are on the patient chart hooked over the foot of the bed.
+
+**Version 5** made the case simpler to play and more lifelike:
 * **One scenario only.** The app opens straight into the heart attack case: no scenario library, no picking. The asthma, sepsis and anaphylaxis cases are still in the code, switched off in `config.json` (`"enabled": false`).
 * **No floating screen.** You work by pointing at real objects in the bay. A soft blue ring marks each thing you can use. Point at it to see its name, press the trigger for a short menu of what you can do with it, and the result appears as a small card beside it for a few seconds:
   * **Giulia** for the handover questions
@@ -17,9 +34,9 @@ headset, and it also has a desktop preview mode.
   * **the IV tray** for cannula, bloods and BM
   * **the oxygen flowmeter**, **the wall phone** (doctor, nurse in charge, 2222), **the gel dispenser** and **the bed handset**
   * **Marco** for the cath lab handover
-  * **the computer** for status, pause and ending the case
+  * **the patient chart** on a clipboard at the foot of the bed, for status, pause and ending the case
 
-  The workstation screen is only used for the debrief at the end.
+  There is no computer in the bay. The menu and the debrief float beside you, outside the case.
 * **Positions that change with the case.** The trolley backrest really moves, at 64° sitting, 45° semi-recumbent or 10° lying flat, and Roberto lies back with it. The instructor chooses the arrival position (`"startPosition"` in `config.json`, or `?pos=sit|semi|flat` in the URL), and the nurse changes it from the bed handset. Roberto's posture also follows his condition:
   * relaxed back against the pillow when comfortable
   * leaning forward with a hand to his mouth when nauseated
@@ -329,7 +346,7 @@ index.html                 landing page, import map, Enter VR button
 dashboard.html             instructor dashboard (src/dashboard/dashboard.js)
 config.json                headset settings (written by the dashboard)
 src/main.js                renderer, XR session, app state machine, wiring
-src/world/environment.js   ED cubicle, lighting, trolley, wall services, IV stand, workstation
+src/world/environment.js   ED cubicle, lighting, trolley, wall services, IV stand, bedside kit
 src/world/materials.js     shared PBR materials
 src/world/bake.js          baked lighting: static-set export, lightmap materials, room reflections
 src/world/optimize.js      static batching for Quest 2
@@ -340,6 +357,8 @@ src/ai/persona.js          who each patient is, their live state, and phrases th
 src/world/monitor.js       live bedside monitor (canvas texture)
 src/world/ecg12.js         12-lead ECG generator
 src/patient/patient.js     avatar loading, seated pose/IK, breathing, gaze, face, devices
+src/patient/mind.js        behaviour AI: attention, self-touch, comfort moves, unprompted speech, co-speech gestures
+src/patient/body.js        torso and thigh volumes measured from the avatar, so the arms stay outside the body
 src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat, subsurface, scrubs)
 src/patient/colleague.js   staff at the bedside (triage nurse, cath lab nurse): pose, gaze, lip-sync, walking
 src/patient/cable.js       drooping cables and tubing

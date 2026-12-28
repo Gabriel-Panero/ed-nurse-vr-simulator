@@ -166,7 +166,7 @@ export default {
   'w.monitor': 'Monitor', 'w.ecg': 'Elettrocardiografo (12 derivazioni)', 'w.viewEcg': "Rivedi l'ECG", 'w.defib': 'Defibrillatore',
   'w.give': 'Somministra: {x}', 'w.ivtray': 'Vassoio accesso venoso', 'w.oxygen': 'Ossigeno a parete', 'w.phone': 'Telefono', 'w.gel': 'Gel per le mani',
   'w.bed': 'Comando letto · {pos}', 'w.pos_sit': 'seduto', 'w.pos_semi': 'semiseduto 45°', 'w.pos_flat': 'supino',
-  'w.computer': 'Computer · cartella clinica', 'w.status': 'Dove sono? (tempo, posizione, ultimo rilievo)', 'w.pause': 'Pausa', 'w.resume': 'Riprendi',
+  'w.chart': 'Cartella del paziente (tempo, posizione, pausa, fine)', 'w.status': 'Dove sono? (tempo, posizione, ultimo rilievo)', 'w.pause': 'Pausa', 'w.resume': 'Riprendi',
   'w.end': 'Termina il caso', 'w.endSub': 'Mostra il debriefing', 'w.statusText': "{t} dall'arrivo · {pos}. Ultimo: {last}",
   'w.warning': 'Sicurezza', 'w.event': 'Cosa succede', 'w.putDown': 'Appoggialo',
   'env.phone': 'TELEFONO',
