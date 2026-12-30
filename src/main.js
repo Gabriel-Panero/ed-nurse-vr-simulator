@@ -75,7 +75,11 @@ rig.add(camera); scene.add(rig);
 camera.position.set(0, 1.62, 0);
 
 // ------------------------------------------------------------------ world
-const env = buildEnvironment(scene, { low: LOW });
+// ?room=<id>: build on a 3D scan of a real room (assets/rooms/<id>/room.json, made by tools/scan-room)
+const ROOM_ID = new URLSearchParams(location.search).get('room');
+const ROOM = ROOM_ID ? await fetch(`assets/rooms/${encodeURIComponent(ROOM_ID)}/room.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+if (ROOM_ID && !ROOM) console.warn('[room] not found:', ROOM_ID);
+const env = buildEnvironment(scene, { low: LOW, room: ROOM, lang: /lang=en/.test(location.search) ? 'en' : 'it' });
 placeWow(env);
 const perf = optimizeStatic(env.root, env.dynamic);
 const audio = new AudioEngine(camera);
@@ -110,10 +114,12 @@ patient.onCough = () => audio.cough();
 // the triage nurse who brings the patient in and hands over at the bedside (scenarios with sc.colleague)
 const colleague = new Colleague(scene, { low: LOW });
 const COLLEAGUE_POS = new THREE.Vector3(0.74, 0, -0.1);                   // across the trolley, in the nurse's view
-const COLLEAGUE_EXIT = [{ x: 0.72, z: 0.6 }, { x: 0.5, z: 1.25 }, { x: 0.25, z: 2.3 }, { x: 0.1, z: 3.4 }];   // out through the bay opening
+let COLLEAGUE_EXIT = [{ x: 0.72, z: 0.6 }, { x: 0.5, z: 1.25 }, { x: 0.25, z: 2.3 }, { x: 0.1, z: 3.4 }];   // out through the bay opening
 // the receiving nurse (cath lab) who walks in from the corridor to take the patient (sc.receiver)
 const receiver = new Colleague(scene, { low: LOW });
-const RECEIVER_PATH = [{ x: 0.1, z: 3.6 }, { x: 0.25, z: 2.3 }, { x: 0.55, z: 1.3 }, { x: 0.74, z: 0.65 }, { x: 0.74, z: 0.22 }];
+let RECEIVER_PATH = [{ x: 0.1, z: 3.6 }, { x: 0.25, z: 2.3 }, { x: 0.55, z: 1.3 }, { x: 0.74, z: 0.65 }, { x: 0.74, z: 0.22 }];
+// in a scanned room, staff come and go through its door
+if (ROOM && ROOM.entry) { RECEIVER_PATH = ROOM.entry; COLLEAGUE_EXIT = [{ x: 0.9, z: 0.5 }, ...ROOM.entry.slice(0, -1).reverse()]; }
 const speech = new Speech();
 // Cancelling speech also stops a handover that is being spoken (lines chained by callbacks).
 let talkToken = 0, subtitleOn = 'patient';
@@ -636,7 +642,7 @@ renderer.setAnimationLoop(frame);
   setLang(lang === 'it' ? 'it' : 'en'); applyLanding();
   flushOutbox();
   // baked global illumination (assets/bake); falls back to real-time lights if absent
-  if (params.get('bake') !== '0') {
+  if (params.get('bake') !== '0' && !ROOM) {
     try {
       app.bake = await applyBake({ renderer, scene, env, hide: scene.children.filter((c) => c !== env.root && !c.isLight) });
       if (app.bake) renderer.toneMappingExposure = (LOW ? 1.04 : 1.0) * (app.bake.meta.exposure || 1);

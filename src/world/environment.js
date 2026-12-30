@@ -10,6 +10,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { materials } from './materials.js';
 import * as T from '../core/textures.js';
+import { buildRoomShell } from './room.js';
 import { t, onLang } from '../i18n/i18n.js';
 
 export const BAY = { x0: -1.7, x1: 1.7, z0: -1.6, z1: 1.6, h: 2.7 };
@@ -53,6 +54,10 @@ export function buildEnvironment(scene, opts = {}) {
   const root = new THREE.Group(); root.name = 'ED';
   scene.add(root);
   const refs = { root };
+  // a room built on a 3D scan (tools/scan-room) replaces the generic cubicle's walls, floor, ceiling,
+  // curtains and corridor; the bay equipment stays, against the walls the converter chose
+  const room = opts.room || null;
+  if (room) BAY.h = room.height;
 
   // ------------------------------------------------------------------ shell
   // Floor, ceiling and long walls are split into pieces (this bay, the neighbouring bays,
@@ -64,6 +69,8 @@ export function buildEnvironment(scene, opts = {}) {
     for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrix); const [a, b] = uvOf(v); uv.setXY(i, a, b); }
     root.add(m); return m;
   };
+  const aoMat = new THREE.MeshBasicMaterial({ map: T.aoStrip(), transparent: true, depthWrite: false, toneMapped: false }); aoMat.userData.fakeAO = true;
+  if (!room) {
   const XS = [[-7, BAY.x0], [BAY.x0, BAY.x1], [BAY.x1, 7]];
   const flat = (mat, y, up, uvOf, opts) => {
     const rect = (x0, x1, z0, z1) => piece(mat, x1 - x0, z1 - z0, (m) => { m.rotation.x = up ? -Math.PI / 2 : Math.PI / 2; m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2); }, uvOf, opts);
@@ -97,10 +104,11 @@ export function buildEnvironment(scene, opts = {}) {
   rail(3.4, 0, BAY.z0 + 0.013, 0); rail(3.2, BAY.x0 + 0.013, 0, Math.PI / 2); rail(10, 0, 4.187, 0);
 
   // fake ambient occlusion in the wall/floor corners
-  const aoMat = new THREE.MeshBasicMaterial({ map: T.aoStrip(), transparent: true, depthWrite: false, toneMapped: false }); aoMat.userData.fakeAO = true;
   const ao = (w, x, z, ry) => { const a = plane(w, 0.35, aoMat, { cast: false, receive: false }); a.position.set(x, 0.175 + 0.101, z); a.rotation.y = ry; root.add(a); };
   ao(14, 0, BAY.z0 + 0.004, 0); ao(3.2, BAY.x0 + 0.004, 0, Math.PI / 2); ao(14, 0, 4.196, Math.PI);
+  }
   const aoFloor = (w, d, x, z, parent = root) => { const am = new THREE.MeshBasicMaterial({ map: T.contactShadow(), transparent: true, depthWrite: false, toneMapped: false }); am.userData.fakeAO = true; const a = plane(w, d, am, { cast: false, receive: false }); a.rotation.x = -Math.PI / 2; a.position.set(x, 0.002, z); parent.add(a); };
+  const roomOut = room ? buildRoomShell(root, scene, M, room, { box, cyl, plane, label, mesh, aoFloor, aoMat }, opts.lang || 'it') : null;
 
   // ------------------------------------------------------------------ lighting
   // Real-time lights (refs.lights) are what the headset uses when no baked lightmap is
@@ -124,8 +132,11 @@ export function buildEnvironment(scene, opts = {}) {
     bakeLights.push({ type: 'rect', group, pos: [x, BAY.h - 0.0125, z], a: [0.29, 0, 0], b: [0, 0, 0.29], n: [0, -1, 0], color: lin(0xfff6ea) });
   };
   addPanel(0, -0.35, 9, 'bay'); addPanel(0, 0.95, 4.5, 'bay');
-  addPanel(-2.4, 2.9, 0, 'corridor'); addPanel(0, 2.9, 0, 'corridor'); addPanel(2.4, 2.9, 0, 'corridor');
-  addPanel(-4.8, 2.9, 0, 'corridor'); addPanel(4.8, 2.9, 0, 'corridor');
+  if (room) { for (const [x, z] of roomOut.panels) addPanel(x, z, 5, 'bay'); lights.rects.push(...roomOut.lights); }
+  else {
+    addPanel(-2.4, 2.9, 0, 'corridor'); addPanel(0, 2.9, 0, 'corridor'); addPanel(2.4, 2.9, 0, 'corridor');
+    addPanel(-4.8, 2.9, 0, 'corridor'); addPanel(4.8, 2.9, 0, 'corridor');
+  }
 
   // ceiling-mounted examination light (adjustable LED spot) aimed at the trolley
   const KEY_TGT = new THREE.Vector3(0.05, 0.75, -0.45);
@@ -149,7 +160,7 @@ export function buildEnvironment(scene, opts = {}) {
     angle: key.angle, penumbra: key.penumbra, intensity: key.intensity, distance: key.distance, decay: key.decay, color: lin(0xfff3e4) });
 
   // corridor fill
-  lights.corr = new THREE.PointLight(0xf2f4ff, 9, 7, 2); lights.corr.position.set(0, 2.4, 2.9); scene.add(lights.corr);
+  if (!room) { lights.corr = new THREE.PointLight(0xf2f4ff, 9, 7, 2); lights.corr.position.set(0, 2.4, 2.9); scene.add(lights.corr); }
 
   // ------------------------------------------------------------------ curtain tracks + curtains
   const trackMat = M.alu;
@@ -160,7 +171,7 @@ export function buildEnvironment(scene, opts = {}) {
     // drop rods
     for (const f of [0.1, 0.5, 0.9]) root.add(cyl(0.006, 0.006, 0.05, trackMat, x0 + (x1 - x0) * f, BAY.h - 0.025, z0 + (z1 - z0) * f, { cast: false, seg: 8 }));
   };
-  addTrack(BAY.x1, BAY.z0, BAY.x1, BAY.z1); addTrack(BAY.x0, BAY.z1, BAY.x1, BAY.z1);
+  if (!room) { addTrack(BAY.x1, BAY.z0, BAY.x1, BAY.z1); addTrack(BAY.x0, BAY.z1, BAY.x1, BAY.z1); }
 
   const curtainPanel = (width, gather, seed) => {
     // A pleated curtain hanging from the track: fabric with an open mesh band on top.
@@ -183,10 +194,12 @@ export function buildEnvironment(scene, opts = {}) {
     g.add(make(meshH, M.curtainMesh, bottom + fabricH));
     return g;
   };
-  const right = curtainPanel(3.2, 1.0, 3); right.rotation.y = -Math.PI / 2; right.position.set(BAY.x1, 0, 0); root.add(right);
-  // front curtain mostly drawn back, leaving the bay open to the corridor
-  const front = curtainPanel(1.1, 2.4, 9); front.position.set(BAY.x1 - 0.6, 0, BAY.z1); root.add(front);
-  const front2 = curtainPanel(0.45, 2.8, 17); front2.position.set(BAY.x0 + 0.28, 0, BAY.z1); root.add(front2);
+  if (!room) {
+    const right = curtainPanel(3.2, 1.0, 3); right.rotation.y = -Math.PI / 2; right.position.set(BAY.x1, 0, 0); root.add(right);
+    // front curtain mostly drawn back, leaving the bay open to the corridor
+    const front = curtainPanel(1.1, 2.4, 9); front.position.set(BAY.x1 - 0.6, 0, BAY.z1); root.add(front);
+    const front2 = curtainPanel(0.45, 2.8, 17); front2.position.set(BAY.x0 + 0.28, 0, BAY.z1); root.add(front2);
+  }
 
   // ------------------------------------------------------------------ bed-head services (back wall)
   const wallZ = BAY.z0;
@@ -288,11 +301,12 @@ export function buildEnvironment(scene, opts = {}) {
 
   // visitor chair
   const chair = new THREE.Group(); chair.position.set(wx + 0.35, 0, 1.1); chair.rotation.y = deg(70);
+  if (room && room.spots && room.spots.chair) { const sp = room.spots.chair; chair.position.set(sp.x, 0, sp.z); chair.rotation.y = Math.atan2(sp.face[0], sp.face[1]) + deg(-25); }
   chair.add(box(0.48, 0.07, 0.46, M.vinylSeat, 0, 0.46, 0, { r: 0.03 }));
   const backrest = box(0.48, 0.42, 0.06, M.vinylSeat, 0, 0.78, -0.22, { r: 0.03 }); backrest.rotation.x = deg(-8); chair.add(backrest);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) chair.add(cyl(0.012, 0.012, 0.44, M.steel, sx * 0.21, 0.22, sz * 0.19, { seg: 10 }));
   for (const sx of [-1, 1]) { chair.add(box(0.05, 0.03, 0.4, M.plasticDark, sx * 0.27, 0.66, -0.02, { r: 0.012 })); chair.add(cyl(0.012, 0.012, 0.2, M.steel, sx * 0.27, 0.56, 0.12, { seg: 10 })); }
-  root.add(chair); aoFloor(0.9, 0.9, wx + 0.35, 1.1);
+  root.add(chair); aoFloor(0.9, 0.9, chair.position.x, chair.position.z);
 
   // wall clock (driven in update) and bay signage
   const clock = new THREE.Group(); clock.position.set(-0.2, 2.25, wallZ + 0.03);
@@ -332,20 +346,23 @@ export function buildEnvironment(scene, opts = {}) {
   // ------------------------------------------------------------------ corridor dressing
   // crash trolley
   const crash = new THREE.Group(); crash.position.set(-0.35, 0, 3.78); crash.rotation.y = Math.PI;
+  if (room && room.spots && room.spots.crash) { const sp = room.spots.crash; crash.position.set(sp.x, 0, sp.z); crash.rotation.y = Math.atan2(sp.face[0], sp.face[1]); }
   crash.add(box(0.72, 0.9, 0.5, M.red, 0, 0.55, 0, { r: 0.02 }));
   for (let i = 0; i < 4; i++) crash.add(box(0.66, 0.006, 0.01, M.plasticDark, 0, 0.3 + i * 0.18, 0.252, { cast: false }));
   crash.add(box(0.36, 0.22, 0.26, new THREE.MeshStandardMaterial({ color: '#e8e6e0', roughness: 0.4 }), -0.1, 1.12, 0, { r: 0.02 }));
   crash.add(box(0.16, 0.1, 0.01, M.plasticBlack, -0.1, 1.16, 0.131, { cast: false }));
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) crash.add(cyl(0.04, 0.04, 0.035, M.rubber, sx * 0.3, 0.05, sz * 0.2).rotateZ(Math.PI / 2));
-  root.add(crash); aoFloor(1.0, 0.8, -0.35, 3.78);
+  root.add(crash); aoFloor(1.0, 0.8, crash.position.x, crash.position.z);
   // corridor hand rail and posters
-  root.add(box(10, 0.04, 0.04, M.wood, 0, 0.9, 4.16, { r: 0.015 }));
+  if (!room) root.add(box(10, 0.04, 0.04, M.wood, 0, 0.9, 4.16, { r: 0.015 }));
   const poster = label(() => [{ text: t('env.p1a'), font: 'bold 44px Arial', color: '#005eb8' }, { text: t('env.p1b'), font: 'bold 40px Arial', color: '#005eb8' }, { text: t('env.p1c'), font: '30px Arial' }, { text: t('env.p1d'), font: '30px Arial' }], 0.42, 0.594, { bg: '#ffffff' }, 512);
   poster.position.set(0.45, 1.45, 4.195); poster.rotation.y = Math.PI; root.add(poster);
+  if (room) { poster.position.set(room.bounds.x1 - 0.005, 1.5, 2.35); poster.rotation.y = -Math.PI / 2; }
   const poster2 = label(() => [{ text: t('env.p2a'), font: 'bold 72px Arial', color: '#c4161c' }, { text: t('env.p2b'), font: '40px Arial' }, { text: t('env.p2c'), font: '34px Arial' }, { text: t('env.p2d'), font: 'bold 34px Arial' }], 0.42, 0.594, { bg: '#fff7e6' }, 512);
   poster2.position.set(1.15, 1.45, 4.195); poster2.rotation.y = Math.PI; root.add(poster2);
+  if (room) { poster2.position.set(room.bounds.x1 - 0.005, 1.5, 2.85); poster2.rotation.y = -Math.PI / 2; }
   // opposite cubicle with its curtain drawn
-  const opp = curtainPanel(2.6, 1.6, 41); opp.rotation.y = Math.PI; opp.position.set(3.4, 0, 4.15); root.add(opp);
+  if (!room) { const opp = curtainPanel(2.6, 1.6, 41); opp.rotation.y = Math.PI; opp.position.set(3.4, 0, 4.15); root.add(opp); }
 
   // ------------------------------------------------------------------ equipment the nurse uses by touch (not baked)
   refs.kit = buildKit(M);
