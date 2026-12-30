@@ -5,6 +5,8 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
+**Video: how the tool is used (65 s).** [Watch it](https://gabriel-panero.github.io/ed-nurse-vr-simulator/media/ED-VR-simulator-how-it-works.mp4) or [download it](https://github.com/Gabriel-Panero/ed-nurse-vr-simulator/raw/main/media/ED-VR-simulator-how-it-works.mp4). It follows one nurse through the heart-attack case, from the handover to the debrief.
+
 **Rooms from a 3D scan (test).** Add `?room=kitchen-test` to the address to play the case in a room built from a phone scan, here a kitchen scanned with Polycam's Room mode:
 * the walls, floor, ceiling, door and window come from the scan at their real size
 * the door becomes a hospital door and the window gets daylight and blinds
