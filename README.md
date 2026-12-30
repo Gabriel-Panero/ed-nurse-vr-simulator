@@ -5,6 +5,15 @@ patient on an ED trolley, for training nurses on Meta Quest headsets. It runs as
 website in the **Meta Quest Browser** (WebXR), so nothing needs to be installed on the
 headset, and it also has a desktop preview mode.
 
+**Rooms from a 3D scan (test).** Add `?room=kitchen-test` to the address to play the case in a room built from a phone scan, here a kitchen scanned with Polycam's Room mode:
+* the walls, floor, ceiling, door and window come from the scan at their real size
+* the door becomes a hospital door and the window gets daylight and blinds
+* storage units clear of the bay become clinical cupboards, and the sink becomes a hand-wash sink
+* kitchen items in the bay are removed, and a doorless opening on the equipment wall is closed
+* staff walk in and out through the scanned door
+
+The room uses real-time lighting, since the baked lighting belongs to the standard bay. Convert a new scan with `python3 tools/scan-room/convert.py scan.glb ROOM_ID --head <wall> --side <wall>`, which writes `assets/rooms/ROOM_ID/room.json`. The same steps are meant for a scan of the real Cuneo bay.
+
 **Version 7 (Cuneo MVP, current)** lets the nurse undress Roberto:
 * **Ask him to undress** (point at his face, then *Ask him to undress*). He works at his shirt buttons with both hands while you help. Then the view dips to black for a moment, and he is in his underwear with a hospital sheet over him from the waist down. His chest is exposed for electrodes and pads, and his dignity is kept.
 * **Undressing comes first.** Monitoring, the 12-lead ECG and pads go on bare skin. Until he is undressed, the menu says his clothes are in the way.
@@ -377,6 +386,8 @@ src/patient/patient.js     avatar loading, seated pose/IK, breathing, gaze, face
 src/patient/mind.js        behaviour AI: attention, self-touch, comfort moves, unprompted speech, co-speech gestures
 src/patient/body.js        torso and thigh volumes measured from the avatar, so the arms stay outside the body
 tools/bare-body/           offline build of the undressed body (MakeHuman CC0 fitted to the avatar)
+src/world/room.js          treatment room built on a scanned room (?room=<id>)
+tools/scan-room/           converts a Polycam Room-mode scan (GLB) into assets/rooms/<id>/room.json
 src/patient/skin.js        clinical skin-sign shader (pallor, cyanosis, flush, hives, sweat, subsurface, scrubs)
 src/patient/colleague.js   staff at the bedside (triage nurse, cath lab nurse): pose, gaze, lip-sync, walking
 src/patient/cable.js       drooping cables and tubing
